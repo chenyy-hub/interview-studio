@@ -26,3 +26,21 @@ test('a late pause completion cannot stop or flush a replacement meeting', async
   meeting = 'new'; control.reset(); finishDrain(); await operation;
   assert.equal(stopped, 0); assert.equal(flushed, 0); assert.equal(state.studioTranscriptionPaused, false); assert.equal(control.status().busy, false);
 });
+
+test('manual boundary waits for the local recognizer, ignores disabled mic and stale sessions', async () => {
+  const calls = [];
+  let ack;
+  const state = { getCurrentMeetingId: () => 'one',
+    googleSTT: { finishTurn: () => new Promise(resolve => { ack = resolve; }) },
+    googleSTT_User: { finishTurn: () => assert.fail('microphone disabled') } };
+  const control = createTranscriptionControl({ appState: state, assembler: {
+    flushBufferedTranscriptTurn: async (_, speaker) => calls.push(speaker) } });
+  const turn = control.finishTurn();
+  await assert.rejects(control.finishTurn(), /正在切换/);
+  assert.deepEqual(calls, []);
+  ack(); await turn;
+  assert.deepEqual(calls, ['them', 'user']);
+  const stale = control.finishTurn();
+  control.reset(); ack(); await stale;
+  assert.equal(calls.length, 2);
+});

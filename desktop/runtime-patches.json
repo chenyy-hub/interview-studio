@@ -115,7 +115,7 @@
       },
       {
         "before": "        state.lastSystemAudioChunkAt = Date.now();\n        if (state.studioTranscriptionPaused) return;",
-        "after": "        if (capture !== state.systemAudioCapture || !capture.isRecording || state.studioTranscriptionPaused) return;\n        const now = Date.now();\n        state.lastSystemAudioChunkAt = now;\n        const rate = capture.getSampleRate();\n        if (rate && rate !== state.studioRate) {\n            state.studioRate = rate;\n            state.googleSTT?.setSampleRate?.(rate);\n        }\n        let sum = 0;\n        for (let i = 0; i + 1 < chunk.length; i += 2) sum += chunk.readInt16LE(i) ** 2;\n        const rms = Math.sqrt(sum / Math.max(1, chunk.length / 2));\n        if (rms >= 12) {\n            state.studioSignalAt = now;\n            state.studioLevel = Math.min(100, Math.round(100 * Math.log10(1 + rms / 10) / 2.8));\n        }"
+        "after": "        if (capture !== state.systemAudioCapture || !capture.isRecording || state.studioTranscriptionPaused) return;\n        const now = Date.now();\n        state.lastSystemAudioChunkAt = now;\n        state.studioPackets = (state.studioPackets || 0) + 1;\n        const rate = capture.getSampleRate();\n        if (rate && rate !== state.studioRate) {\n            state.studioRate = rate;\n            state.googleSTT?.setSampleRate?.(rate);\n        }\n        let sum = 0;\n        for (let i = 0; i + 1 < chunk.length; i += 2) sum += chunk.readInt16LE(i) ** 2;\n        const rms = Math.sqrt(sum / Math.max(1, chunk.length / 2));\n        if (rms >= 12) {\n            state.studioSignalAt = now;\n            state.studioLevel = Math.min(100, Math.round(100 * Math.log10(1 + rms / 10) / 2.8));\n        }"
       },
       {
         "before": "        state.googleSTT?.notifySpeechEnded?.();",
@@ -139,7 +139,7 @@
       },
       {
         "before": "        lastError: state.lastAudioPipelineError,",
-        "after": "        lastError: state.studioCaptureError || state.lastAudioPipelineError,\n        level: now - state.studioSignalAt < 350 ? state.studioLevel : 0,\n        signalAt: state.studioSignalAt,\n        rate: state.studioRate,\n        ready: state.studioSpeechReady,\n        local: !!state.studioLocalSpeech,\n        startedAt: state.studioStartedAt,"
+        "after": "        lastError: state.studioCaptureError || state.lastAudioPipelineError,\n        level: now - state.studioSignalAt < 350 ? state.studioLevel : 0,\n        packets: state.studioPackets || 0,\n        backlogMs: state.studioLocalSpeech && state.studioRate ? Math.round((state.googleSTT?.pending || 0) * 500 / state.studioRate) : null,\n        signalAt: state.studioSignalAt,\n        rate: state.studioRate,\n        ready: state.studioSpeechReady,\n        local: !!state.studioLocalSpeech,\n        startedAt: state.studioStartedAt,"
       },
       {
         "before": "    console.log('[Main] Reconfiguring STT Provider...');",
@@ -164,7 +164,7 @@
     "changes": [
       {
         "before": "        this.isMeetingActive = true;",
-        "after": "        this.stopAudioTest?.();\n        this.studioStartedAt = Date.now();\n        this.studioCaptureError = this.studioSignalAt = this.studioRate = this.studioSpeechReady = null;\n        this.isMeetingActive = true;"
+        "after": "        this.stopAudioTest?.();\n        this.studioStartedAt = Date.now();\n        this.studioPackets = 0;\n        this.studioCaptureError = this.studioSignalAt = this.studioRate = this.studioSpeechReady = null;\n        this.isMeetingActive = true;"
       },
       {
         "before": "        setTimeout(async () => {\n            const sessionMeetingId = this.currentMeetingId;",

@@ -75,3 +75,13 @@ test('idle timeout preserves already delivered text and HTTP failures are not re
   await assert.rejects(collect(streamOpenAI({ connection, model: 'fixture', question: 'fixture', system: '', fetchImpl: async () => { calls++; return new Response('{"error":{"message":"synthetic denied"}}', { status: 401 }); } })), /HTTP 401/);
   assert.equal(calls, 1);
 });
+
+test('unexpected EOF keeps decoded text but does not count as a complete answer', async () => {
+  const first = 'data: {"choices":[{"delta":{"content":"部分内容"}}]}\n';
+  const stream = sseContent(bytes(first));
+  assert.equal((await stream.next()).value, '部分内容');
+  await assert.rejects(stream.next(), /提前断开/);
+  for (const tail of ['data: [DONE]\n', 'data: {"choices":[{"finish_reason":"stop"}]}']) {
+    assert.equal(await collect(sseContent(bytes(first + '\n' + tail))), '部分内容');
+  }
+});

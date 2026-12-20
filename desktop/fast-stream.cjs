@@ -12,7 +12,7 @@ function abortable(promise, signal) {
 
 async function* sseContent(body, signal) {
   const reader = body.getReader(), decoder = new TextDecoder();
-  let buffer = '', data = [];
+  let buffer = '', data = [], stopped = false;
   function parse(lines) {
     const joined = lines.join('\n');
     if (joined === '[DONE]') return { done: true };
@@ -21,6 +21,7 @@ async function* sseContent(body, signal) {
     if (payload.error) throw new Error(String(payload.error.message || '模型流返回错误').slice(0, 400));
     if (payload.choices?.[0]?.finish_reason === 'length') throw new Error('回答达到模型输出上限，内容可能不完整；可缩小问题后重试');
     if (payload.choices?.[0]?.finish_reason === 'content_filter') throw new Error('模型停止了本次回答，请调整问题后重试');
+    if (payload.choices?.[0]?.finish_reason === 'stop') stopped = true;
     return { text: payload.choices?.[0]?.delta?.content || '' };
   }
   try {
@@ -28,7 +29,7 @@ async function* sseContent(body, signal) {
       const chunk = await abortable(reader.read(), signal);
       buffer += decoder.decode(chunk.value || new Uint8Array(), { stream: !chunk.done });
       if (buffer.length + data.reduce((size, line) => size + line.length, 0) > 1048576) throw new Error('模型返回的单段流式数据过大，请检查服务端');
-      if (chunk.done && buffer && !buffer.endsWith('\n')) buffer += '\n\n';
+      if (chunk.done) buffer += '\n\n';
       let at;
       while ((at = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, at).replace(/\r$/, ''); buffer = buffer.slice(at + 1);
@@ -40,7 +41,7 @@ async function* sseContent(body, signal) {
         } else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
       }
       if (chunk.done) {
-        if (data.length) { const event = parse(data); if (event.text) yield event.text; }
+        if (!stopped) throw new Error('模型连接提前断开，回答可能不完整，请重试');
         return;
       }
     }

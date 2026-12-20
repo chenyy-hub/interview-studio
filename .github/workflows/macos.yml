@@ -68,6 +68,14 @@ jobs:
           resources="$app/Contents/Resources"
           exe="$app/Contents/MacOS/InterviewStudio"
           chmod +x "$resources/studio-ocr"
+          # The prebuilt addon references @rpath but has no runpath for its sibling libraries.
+          libs="$resources/studio-asr/node_modules/sherpa-onnx-darwin-arm64"
+          install_name_tool -change @rpath/libonnxruntime.dylib @loader_path/libonnxruntime.dylib "$libs/libsherpa-onnx-c-api.dylib"
+          install_name_tool -change @rpath/libonnxruntime.dylib @loader_path/libonnxruntime.dylib \
+            -change @rpath/libsherpa-onnx-c-api.dylib @loader_path/libsherpa-onnx-c-api.dylib "$libs/sherpa-onnx.node"
+          for binary in "$libs"/*.dylib "$libs"/*.node "$resources/studio-ocr"; do
+            codesign --force --sign - "$binary"
+          done
           codesign --force --deep --sign - --entitlements ../assets/entitlements.mac.plist "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
           test "$(lipo -archs "$exe")" = arm64

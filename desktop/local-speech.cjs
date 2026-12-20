@@ -24,13 +24,14 @@ class LocalSpeech extends EventEmitter {
     super();
     this.dir = dir;
     this.rate = 48000;
+    this.sequence = 0;
   }
   setRecognitionLanguage() {}
   setSampleRate(rate) { if (rate >= 8000 && rate <= 192000) this.rate = rate; }
   start() {
     if (this.child) return;
     const child = this.child = fork(path.join(__dirname, 'speech-worker.cjs'), [this.dir], {
-      windowsHide: true, serialization: 'advanced', stdio: ['ignore','ignore','ignore','ipc'],
+      windowsHide: true, serialization: 'advanced', stdio: ['ignore','ignore',process.env.STUDIO_SPEECH_CHECK === '1' ? 'inherit' : 'ignore','ipc'],
       env: { SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, ELECTRON_RUN_AS_NODE: '1' },
     });
     this.pending = 0;
@@ -46,6 +47,7 @@ class LocalSpeech extends EventEmitter {
       if (event.ready) { clearTimeout(this.timeout); this.emit('ready'); }
       if (event.bytes) this.pending -= event.bytes;
       if (event.text) this.emit('transcript', { text: event.text, isFinal: !!event.final, boundary: !!event.final });
+      if (event.boundaryId === this.boundary?.id && event.boundaryId) this.boundary.finish();
       if (event.flushed) this.complete?.();
     });
   }
@@ -60,6 +62,22 @@ class LocalSpeech extends EventEmitter {
     this.child.send({ chunk, rate: this.rate });
   }
   notifySpeechEnded() { if (this.child?.connected && !this.flushing) this.child.send({ boundary: true }); }
+  finishTurn() {
+    if (this.boundary) return this.boundary.promise;
+    if (!this.child?.connected || this.flushing) return Promise.resolve();
+    const id = ++this.sequence;
+    const boundary = this.boundary = { id };
+    boundary.promise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => boundary.finish(new Error('本机识别仍在处理上一句，请稍后再试。')), 2300);
+      boundary.finish = error => {
+        clearTimeout(timer);
+        this.boundary = null;
+        if (error) reject(error); else resolve();
+      };
+    });
+    this.child.send({ boundary: true, boundaryId: id });
+    return boundary.promise;
+  }
   drainFinal() {
     if (!this.child?.connected) return Promise.resolve();
     if (!this.flushing) {
@@ -78,6 +96,7 @@ class LocalSpeech extends EventEmitter {
     clearTimeout(this.timeout);
     const child = this.child;
     this.child = null;
+    this.boundary?.finish();
     this.complete?.();
     this.complete = this.flushing = null;
     child?.kill();

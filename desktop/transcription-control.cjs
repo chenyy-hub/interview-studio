@@ -13,6 +13,21 @@ function createTranscriptionControl({ appState, assembler, initial, onChange = (
   appState.studioTranscriptionPaused = false;
   const status = () => ({ ...settings, paused: !!appState.studioTranscriptionPaused, busy });
   async function finishTurn() {
+    if (busy) throw new Error('正在切换转写状态，请稍候');
+    const meeting = appState.getCurrentMeetingId();
+    if (!meeting || appState.studioTranscriptionPaused) throw new Error('请先开始或继续转写');
+    const epoch = generation;
+    busy = true;
+    try {
+      onChange(status());
+      const streams = [appState.googleSTT, appState.studioCaptureMicrophone && appState.googleSTT_User];
+      await Promise.all(streams.map(stream => stream?.finishTurn?.()));
+      if (epoch === generation && appState.getCurrentMeetingId() === meeting) await flushBuffers();
+    } finally {
+      if (epoch === generation) { busy = false; onChange(status()); }
+    }
+  }
+  async function flushBuffers() {
     await Promise.all(['them', 'user'].map(speaker => assembler.flushBufferedTranscriptTurn(appState, speaker, { all: true })));
   }
   async function pause(paused) {
@@ -39,7 +54,7 @@ function createTranscriptionControl({ appState, assembler, initial, onChange = (
         } finally { clearTimeout(timeout); }
         if (generation !== operation || appState.getCurrentMeetingId() !== meetingId) return status();
         streams.forEach(stream => stream.stop());
-        await finishTurn();
+        await flushBuffers();
       } else {
         if (!appState.getIsMeetingActive?.() || appState.getCurrentMeetingId() !== meetingId) throw new Error('采音会话已结束');
         appState.studioSpeechReady = false;

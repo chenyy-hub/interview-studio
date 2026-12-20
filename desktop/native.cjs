@@ -73,6 +73,17 @@ function install(appState) {
     for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed() && ['/desktop/index.html','/desktop/overlay.html'].some(file => win.webContents.getURL().includes(file))) win.webContents.send('studio:event', data);
     if (room) room.publish(data);
   };
+  // Share one snapshot between the visible desktop windows. Device details stay local.
+  const meterTimer = setInterval(() => {
+    if (!appState.getIsMeetingActive?.() || appState.studioTranscriptionPaused) return;
+    const targets = [appState.windowHelper.getLauncherWindow(), appState.windowHelper.getOverlayWindow?.()]
+      .filter(win => win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()
+        && /\/desktop\/(index|overlay)\.html/.test(win.webContents.getURL()));
+    if (!targets.length) return;
+    const audio = appState.getNativeAudioStatus();
+    for (const win of targets) win.webContents.send('studio:event', { kind: 'audio-level', audio });
+  }, 250);
+  meterTimer.unref();
   const handle = (name, fn) => ipcMain.handle('studio:' + name, async (event, payload) => {
     let local = false;
     try { local = ['desktop/index.html','desktop/overlay.html'].some(file => fileURLToPath(event.senderFrame.url.split('?')[0]) === path.join(app.getAppPath(), file)); } catch {}
@@ -527,7 +538,7 @@ function install(appState) {
       return original(channel, ...args);
     };
   }
-  app.on('before-quit', () => { for (const controller of active.values()) controller.abort(); for (const worker of deviceWorkers) worker.kill('SIGKILL'); room?.stop(); });
+  app.on('before-quit', () => { clearInterval(meterTimer); for (const controller of active.values()) controller.abort(); for (const worker of deviceWorkers) worker.kill('SIGKILL'); room?.stop(); });
 }
 
 function isPrivateIPv4(address) {

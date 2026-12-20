@@ -15,6 +15,11 @@ const engine = new OnlineRecognizer({
   decodingMethod: 'greedy_search', enableEndpoint: true,
   rule1MinTrailingSilence: 2.4, rule2MinTrailingSilence: 0.85, rule3MinUtteranceLength: 18,
 });
+let pendingBytes = 0;
+function acknowledge() {
+  if (pendingBytes) process.send({ bytes: pendingBytes });
+  pendingBytes = 0;
+}
 let stream, last = '', rate, idle;
 function decode(finish) {
   while (engine.isReady(stream)) engine.decode(stream);
@@ -25,6 +30,7 @@ function decode(finish) {
   if (final) { stream = null; clearTimeout(idle); }
 }
 function end() {
+  acknowledge();
   clearTimeout(idle);
   if (!stream) return;
   // WASAPI may stop producing frames entirely when the player stops.
@@ -36,6 +42,7 @@ process.on('disconnect', () => process.exit(0));
 process.on('message', msg => {
   if (msg.flush || msg.boundary) {
     end();
+    if (msg.boundaryId) process.send({ boundaryId: msg.boundaryId });
     if (msg.flush) process.send({ flushed: true });
     return;
   }
@@ -61,6 +68,8 @@ process.on('message', msg => {
     stream.acceptWaveform({ samples, sampleRate: rate });
     if (engine.isReady(stream)) decode(false);
   }
-  process.send({ bytes: chunk.length });
+  pendingBytes += chunk.length;
+  // Bound IPC acknowledgements to about 10 per second for continuous audio.
+  if (pendingBytes >= rate / 5) acknowledge();
 });
 process.send({ ready: true });
