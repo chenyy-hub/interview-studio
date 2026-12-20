@@ -78,6 +78,8 @@ jobs:
         working-directory: upstream
         timeout-minutes: 10
         run: pnpm exec electron-builder --win --x64 --dir --publish never
+      - name: Include offline native dependencies filtered by electron-builder
+        run: python -c "import shutil; shutil.copytree('upstream/studio-asr','upstream/release/win-unpacked/resources/studio-asr',dirs_exist_ok=True)"
       - name: Verify packaged runtime
         run: node desktop/check_windows_package.cjs upstream/release/win-unpacked
       - name: Exercise packaged offline recognition

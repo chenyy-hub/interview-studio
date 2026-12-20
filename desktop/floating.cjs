@@ -20,7 +20,7 @@ function createFloating({ app, appState, globalShortcut, onChange = () => {} }) 
     const win = overlay(); if (!win || win.isDestroyed()) return;
     const [width,height] = win.getSize();
     if (value && height > 180) expandedHeight = height;
-    collapsed = value; win.setMinimumSize(320,44); win.setSize(width,value ? 48 : expandedHeight); emit();
+    collapsed = value; win.setMinimumSize(320,value ? 44 : 270); win.setSize(width,value ? 48 : Math.max(270,expandedHeight)); emit();
   };
   const targetAction = action => {
     const win = mode() === 'overlay' ? overlay() : helper.getLauncherWindow();
@@ -45,6 +45,7 @@ function createFloating({ app, appState, globalShortcut, onChange = () => {} }) 
   };
   const afterMode = next => {
     if (next === 'overlay' && collapsed) resize(true);
+    else if (next === 'overlay') overlay()?.setMinimumSize(320,270);
     refreshShortcuts(); emit();
   };
   const hasDirectModes = typeof helper.switchToOverlay === 'function' && typeof helper.switchToLauncher === 'function';

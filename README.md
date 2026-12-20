@@ -1,7 +1,17 @@
 # Interview Studio
 
 Chinese desktop interview/meeting assistant, based on the pinned Pika 3.4.0
-runtime, with the editable extension under `desktop/`. Version: **0.8.7**.
+runtime, with the editable extension under `desktop/`. Version: **0.9.0**.
+
+## 0.9.0 Windows x64 and Apple Silicon
+
+[Windows installer](https://github.com/chenyy-hub/interview-studio/releases/latest/download/InterviewStudio-Windows-Setup.exe) · [Portable](https://github.com/chenyy-hub/interview-studio/releases/latest/download/InterviewStudio-Windows-Portable.exe) · [Apple Silicon ZIP](https://github.com/chenyy-hub/interview-studio/releases/latest/download/InterviewStudio-macOS-Apple-Silicon.zip)
+
+- Windows uses playback loopback. Choose the device used by your meeting client before starting. macOS uses system audio capture and requires system recording permission. Microphone capture is separately opt-in.
+- The installer includes local Chinese/English speech recognition. Audio processed locally stays on the device in this mode. Cloud speech, translation, automatic replies and model requests can share content with configured providers. Obtain permission before transcribing.
+- The floating window has a live transcript, pause, quick replies, and a reading view. Press Esc to leave reading view. Use the monitor icon to return to the main window.
+- The Windows files are unsigned. The Mac app is ad-hoc signed, without Apple notarization. Extract the ZIP and move InterviewStudio.app into Applications. Check the SHA256SUMS.txt in the release before opening.
+- Use the Windows Desktop Build and Apple Silicon Build workflows for the current packages. Older releases and legacy build methods below may have different features.
 
 ## 0.8.7 image workflow fixes
 

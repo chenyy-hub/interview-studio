@@ -67,6 +67,8 @@ jobs:
           app=release/mac-arm64/InterviewStudio.app
           resources="$app/Contents/Resources"
           exe="$app/Contents/MacOS/InterviewStudio"
+          # electron-builder filters nested node_modules from extraResources.
+          python3 -c "import shutil,sys; shutil.copytree('studio-asr',sys.argv[1],dirs_exist_ok=True)" "$resources/studio-asr"
           chmod +x "$resources/studio-ocr"
           # The prebuilt addon references @rpath but has no runpath for its sibling libraries.
           libs="$resources/studio-asr/node_modules/sherpa-onnx-darwin-arm64"

@@ -51,6 +51,10 @@ async function run() {
       })) };
   })()`);
   const baseline = await appearanceSnapshot();
+  await overlay.webContents.executeJavaScript("document.querySelector('#focus-mode').click()");
+  assert.equal(await overlay.webContents.executeJavaScript("getComputedStyle(document.querySelector('footer')).display"), 'none');
+  await overlay.webContents.executeJavaScript("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+  assert.notEqual(await overlay.webContents.executeJavaScript("getComputedStyle(document.querySelector('footer')).display"), 'none');
   assert.equal(baseline.alpha, '0.35', 'Saved opacity must apply once to the entire floating UI');
   for (const control of baseline.controls) {
     assert.equal(control.alpha, '1', 'Controls must inherit the same group alpha without double fading');

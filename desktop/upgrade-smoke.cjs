@@ -49,6 +49,16 @@ async function run() {
   await win.webContents.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', {key:'p',ctrlKey:true,shiftKey:true,bubbles:true}))");
   await until("document.querySelector('#pause-transcription').textContent === '继续转写'");
   assert.equal(pauseCalls, 1);
+  assert.equal(await win.webContents.executeJavaScript("document.querySelector('#finish-turn').disabled"), true);
+  await win.webContents.executeJavaScript("document.querySelector('#pause-transcription').click()");
+  await until("!document.querySelector('#finish-turn').disabled");
+  win.webContents.send('studio:event', { kind:'audio-level', audio:{ level:42, signalAt:Date.now(), rate:48000 } });
+  await until("document.querySelector('#level').value === 42");
+  for (const text of ['interim', 'corrected']) {
+    win.webContents.send('studio:event', {kind:'transcript', segment:{ segmentId:'one', speaker:'them', text }});
+  }
+  await until("document.querySelectorAll('.turn').length === 1 && document.querySelector('.turn p').textContent === 'corrected'");
+
   await win.webContents.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter',ctrlKey:true,shiftKey:true,bubbles:true}))");
   await until("document.querySelector('#notice').textContent.includes('已提交确认的文字')");
   assert.equal(finishCalls, 1);

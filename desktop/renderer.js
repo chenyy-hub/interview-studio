@@ -7,7 +7,11 @@ const state = { view: 'interview', request: null, images: [], transcripts: new M
 const taskDrafts = new Map();
 state.task = 'interview';
 const escapeText = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
-const message = text => { $('#notice').textContent = String(text || ''); };
+const message = text => {
+  const bar = $('#notice');
+  bar.textContent = String(text || '');
+  if (bar.dataset) bar.dataset.success = String(/^(已复制|生成完成|本段已提交|已提交确认|已重新连接)/.test(text));
+};
 const action = fn => async () => { try { message(''); await fn(); } catch (error) { message(error.message || error); } };
 let paintPending = false;
 const paintAnswers = () => { $('#quick').textContent = state.quick; $('#deep').textContent = state.deep; };
@@ -42,30 +46,38 @@ function paintLevel(s) {
   const label = $('#diagnostic-live');
   if (label) label.textContent = captureLabel(s);
 }
-if (native.getNativeAudioStatus && window.setInterval) {
-  let pending = false;
-  window.setInterval(async () => {
-    const s = state.status;
-    if (!s?.sessionActive || pending || s.transcription?.paused) return;
-    pending = true;
-    try {
-      const audio = await native.getNativeAudioStatus();
-      if (state.status === s && audio?.meetingActive) { s.audio = audio; paintCapture(s); }
-    } catch { message('无法读取采音状态，请打开链路诊断。'); }
-    finally { pending = false; }
-  }, 250);
-}
-function paintCapture(s) {
+function paintStatus(s) {
   paintLevel(s);
   const status = $('#status');
+  const engine = s.sessionActive ? (s.audio?.local ? '本机识别' : s.speech?.provider || '云端识别') :
+    s.speech?.localAvailable ? '本机识别可用' : s.speech?.configured ? '云端语音已配置' : '语音待配置';
+  const mic = s.sessionActive ? (s.captureMicrophoneActive ? '我的麦克风开启' : '我的麦克风关闭') :
+    s.captureSettings?.captureMicrophone ? '下次额外记录麦克风' : '我的麦克风默认关闭';
+  const summary = [captureLabel(s),engine,'系统声音（对方）',mic].join('  ·  ');
+  if (status.textContent !== summary) status.textContent = summary;
+  if (status.dataset) status.dataset.active = String(s.sessionActive && !s.transcription?.paused && !s.audio?.lastError);
+  if (state.view === 'diagnostics') {
+    const a = s.audio || {};
+    const display = $('#diagnostic-flow');
+    if (display) display.textContent = [
+      '系统采音 ' + (a.packets || 0) + ' 包',
+      a.rate ? (a.rate / 1000) + ' kHz' : '尚无采样率',
+      a.local ? '识别队列 ' + (a.backlogMs ?? 0) + ' ms' : null,
+      a.lastThemTranscriptAt ? '最近出字 ' + new Date(a.lastThemTranscriptAt).toLocaleTimeString() : '等待出字',
+    ].filter(Boolean).join('  ·  ');
+    const log = $('#diagnostic-json');
+    if (log) log.textContent = JSON.stringify(a, null, 2);
+  }
+}
+function paintCapture(s) {
+  paintStatus(s);
   const mic = $('#source-dialog').open && $('#session-mic').checked;
   const blocker = s.systemAudioBlocker || (mic && ['denied','restricted'].includes(s.permissions?.microphone) ? {
     permission: 'microphone', message: '麦克风权限未开启。请授权，或取消勾选麦克风后继续。',
   } : null);
-  let summary = `${captureLabel(s)}  ·  ${s.model ? '回答：' + s.model.model : '回答待配置'}  ·  ${s.sessionActive ? (s.audio?.local ? '本机识别' : s.speech?.provider || '云端识别') : s.speech?.localAvailable ? '本机识别可用' : s.speech?.configured ? '已配置云端语音' : '语音待配置'}`;
-  summary += `  ·  转写来源：系统声音（对方）${s.sessionActive ? s.captureMicrophoneActive ? ' + 我的麦克风' : ' · 我的麦克风关闭' : s.captureSettings?.captureMicrophone ? ' · 下次额外记录麦克风' : ' · 我的麦克风默认关闭'}`;
-  if (status.textContent !== summary) status.textContent = summary;
-  if (status.dataset) status.dataset.active = String(s.sessionActive && !s.transcription?.paused && !s.audio?.lastError);
+  $('#model-link').hidden = !s.model && !state.request && !state.quick && !state.deep;
+  $('#model-link').textContent = s.model?.model || '配置回答模型';
+  $('#model-link').title = s.model ? '当前模型 ' + s.model.model + '，点击更换' : '设置回答服务和模型';
   if (s.sessionActive && s.platform === 'win32') {
     const source = state.devices.outputs.find(d => d.id === s.activeOutput);
     $('#switch-output').title = source?.name || '系统默认播放设备';
@@ -74,20 +86,24 @@ function paintCapture(s) {
   $('#source-check').textContent = blocker?.message || (!mic ? '只听会议播放的对方声音。本应用不打开麦克风，你仍可在会议软件中正常讲话。' : s.permissions?.microphone === 'granted' ? '本次采集系统声音和麦克风。' : '首次使用麦克风时，系统会请求授权。');
   $('#source-permission').hidden = !blocker || s.platform !== 'darwin';
   $('#source-permission').onclick = action(() => call('capture-permission', blocker.permission));
+  $('#source-cancel').disabled = !!state.startingCapture;
   $('#source-start').disabled = !!blocker || !!state.startingCapture;
 }
 async function refresh(restore = false) {
   state.status = await call('status');
   const s = state.status;
   applyAppearance(s.appearance);
+  if (s.platform === 'darwin') $('#ask').textContent = $('#ask').textContent.replace('Ctrl', '⌘');
   $('#app-version').textContent = s.appVersion ? 'Interview Studio · v' + s.appVersion : 'Interview Studio';
   document.body?.classList?.add('platform-' + s.platform);
   const prep = s.preparation || {};
   $('#preparation-summary').textContent = [prep.company, prep.role, prep.language === 'English' ? '英文回答' : '中文回答'].filter(Boolean).join(' · ');
   paintCapture(s);
+  $('#pause-transcription').hidden = !s.sessionActive;
+  $('#finish-turn').hidden = !s.sessionActive || !!s.transcription?.paused;
   $('#pause-transcription').disabled = !s.sessionActive || !!s.transcription?.busy;
   $('#pause-transcription').textContent = s.transcription?.paused ? '继续转写' : '暂停转写';
-  $('#finish-turn').disabled = !s.sessionActive || !!s.transcription?.busy;
+  $('#finish-turn').disabled = !s.sessionActive || !!s.transcription?.paused || !!s.transcription?.busy;
   $('#transcription-mode').value = s.transcription?.mode === 'manual' ? 'manual' : String(s.transcription?.silenceMs || 30000);
   $('#transcription-hint').textContent = s.transcription?.mode === 'manual' ? '点击「本段说完」提交发言；采音保持运行。' : '停顿只影响分段，采音持续到你手动结束。';
   $('#switch-output').hidden = !s.sessionActive || s.platform !== 'win32';
@@ -125,16 +141,40 @@ async function testConnection(button, output, run, pending, success) {
   catch (error) { output.textContent = error.message || '连接测试失败。'; }
   finally { button.disabled = false; }
 }
-function renderTurns() {
-  const rows = [...state.transcripts.values()];
+const turnNodes = new Map();
+function renderTurns(segment) {
   const container = $('#transcripts');
-  const follow = container.scrollHeight - container.scrollTop - container.clientHeight < 45;
+  const follow = !turnNodes.size || container.scrollHeight - container.scrollTop - container.clientHeight < 45;
   const s = state.status;
-  const empty = !s?.speech?.configured && !s?.speech?.localAvailable ? '请先在设置中保存语音配置。' : s.systemAudioBlocker ? '授权系统录音后，就可以开始转写。' : s.sessionActive ? '等待语音，识别结果会显示在这里。' : '点击「开始转写」，选择会议或视频使用的播放设备。';
-  container.innerHTML = rows.length ? rows.map((t, i) => `<div class="turn"><b>${t.speaker === 'user' ? '我' : '对方'} · ${new Date(t.timestamp || Date.now()).toLocaleTimeString()}</b><p>${escapeText(t.text)}</p>${t.translatedText ? `<p><small>翻译：${escapeText(t.translatedText)}</small></p>` : ''}${t.originalText !== t.text ? `<small>原始：${escapeText(t.originalText)}</small>` : ''}<div><button data-ask-line="${i}">用这句提问</button> <button data-edit-line="${i}">编辑后提问</button></div></div>`).join('') : `<p class="empty">${empty}</p>`;
-  container.querySelectorAll('[data-ask-line]').forEach(b => b.onclick = () => { $('#question').value = rows[+b.dataset.askLine].text; $('#question').focus(); });
-  container.querySelectorAll('[data-edit-line]').forEach(b => b.onclick = () => { $('#question').value = rows[+b.dataset.editLine].text; $('#question').focus(); message('可以在输入框纠正文字后提问；原始转写仍保留。'); });
-  $('#export-transcript').disabled = !rows.length;
+  $('#export-transcript').disabled = !state.transcripts.size;
+  if (!state.transcripts.size) {
+    turnNodes.clear();
+    const empty = !s?.speech?.configured && !s?.speech?.localAvailable ? '请在设置中保存语音配置。' :
+      s.systemAudioBlocker ? '请先开启系统录音权限。' : s.sessionActive ? '播放会议或视频，识别结果会显示在这里。' : '选择会议或视频使用的播放设备，实时识别对方的声音。';
+    container.innerHTML = '<div class="guide"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-15v10M21 9v6"/></svg><strong>' +
+      (s?.sessionActive ? '等待对方发言' : '转写电脑声音') + '</strong><p>' + empty + '</p>' +
+      (s?.sessionActive ? '' : '<button id="start-here">开始转写</button>') + '</div>';
+    if ($('#start-here')) $('#start-here').onclick = () => $('#start').onclick();
+    return;
+  }
+  if (!turnNodes.size || !segment) { turnNodes.clear(); container.innerHTML = ''; }
+  while (turnNodes.size && !state.transcripts.has(turnNodes.keys().next().value)) {
+    const first = turnNodes.keys().next().value;
+    turnNodes.get(first).remove(); turnNodes.delete(first);
+  }
+  for (const [id,t] of segment ? [[segment.segmentId,segment]] : state.transcripts) {
+    const node = turnNodes.get(id) || document.createElement('div');
+    node.className = 'turn';
+    node.innerHTML = '<b>' + (t.speaker === 'user' ? '我' : '对方') + ' · ' +
+      new Date(t.timestamp || Date.now()).toLocaleTimeString() + '</b><p>' + escapeText(t.text) + '</p>' +
+      (t.translatedText ? '<p><small>翻译 · ' + escapeText(t.translatedText) + '</small></p>' : '') +
+      (t.originalText && t.originalText !== t.text ? '<small>原始 · ' + escapeText(t.originalText) + '</small>' : '') +
+      '<div><button>填入问题</button> <button>复制</button></div>';
+    const [edit,copy] = node.querySelectorAll('button');
+    edit.onclick = () => { $('#question').value = t.text; $('#question').focus(); };
+    copy.onclick = action(async () => { await navigator.clipboard.writeText(t.text); message('已复制这段转写。'); });
+    if (!turnNodes.has(id)) { turnNodes.set(id,node); container.appendChild(node); }
+  }
   if (follow) container.scrollTop = container.scrollHeight;
 }
 async function ask(questionOverride, taskOverride) {
@@ -174,6 +214,14 @@ function paintImageControls() {
   $('#export-answer').disabled = !state.quick && !state.deep;
   $('#copy-quick').disabled = $('#speak').disabled = !state.quick;
   $('#copy-deep').disabled = !state.deep;
+  const show = !!(state.quick || state.deep || state.request || state.lastError);
+  $('#columns').hidden = !show;
+  $('#answer-guide').hidden = show;
+  const hasModel = !!state.status?.model;
+  $('#model-link').hidden = !hasModel && !show;
+  $('#answer-hint').textContent = !hasModel ? '连接回答模型后，可以用文字、截图或转写内容提问。' :
+    state.task === 'interview' ? '直接输入问题，或留空使用对方最新的一段发言。' : '输入任务内容，确认后提交。';
+  $('#guide-action').textContent = hasModel ? '输入问题' : '配置回答模型';
 }
 async function withImageOperation(run) {
   if (state.imageBusy) throw new Error('图片处理尚未完成，请稍候再操作');
@@ -195,7 +243,7 @@ async function selectView(view) {
     if (state.request) throw new Error('请先停止或等待当前回答完成，再切换任务');
     taskDrafts.set(state.task, { question: $('#question').value, images: [...state.images], quick: state.quick, deep: state.deep, lastQuestion: state.lastQuestion, sources: state.sources, dual: $('#dual').checked, inputMode: $('#written-input-mode').value, code: $('#written-language').value });
     const draft = taskDrafts.get(view) || { question: '', images: [], quick: '', deep: '', lastQuestion: '', dual: false, inputMode: 'images', code: 'auto' };
-    Object.assign(state, { images: [...draft.images], ocrPaths: null, quick: draft.quick, deep: draft.deep, lastQuestion: draft.lastQuestion, task: view });
+    Object.assign(state, { lastError:'', images: [...draft.images], ocrPaths: null, quick: draft.quick, deep: draft.deep, lastQuestion: draft.lastQuestion, task: view });
     $('#question').value = draft.question; $('#dual').checked = draft.dual; $('#dual').onchange();
     $('#written-input-mode').value = draft.inputMode; $('#written-language').value = draft.code;
     paintAnswers(); renderImages(); renderSources(draft.sources); $('#question-title').textContent = draft.lastQuestion || '回答';
@@ -215,7 +263,7 @@ async function selectView(view) {
   $('#written-controls').hidden = view !== 'written';
   $('#transcription-controls').hidden = view !== 'interview';
   $('#work').classList.toggle('written-workspace', view !== 'interview');
-  $('#ask').textContent = view === 'written' ? '分析解题 Ctrl ↵' : 'AI 快答 Ctrl ↵';
+  $('#ask').textContent = (view === 'written' ? '分析解题' : 'AI 快答') + (state.status?.platform === 'darwin' ? '  ⌘ ↵' : '  Ctrl ↵');
   $('#start').textContent = view === 'written' ? '听题（可选）' : '开始转写';
   if (view === 'written' && !$('#written-language').value) $('#written-language').value = 'auto';
   const tasks = { interview:['面试助手','播放会议或视频，实时转写对方语音。'], written:['笔试助手','无需开始采音。输入或识别练习题，校对后选择文字或图文分析。'], resume:['简历优化','先导入简历或填写真实经历，再输入目标岗位与修改要求。'], review:['记录与复盘','根据真实问答整理改进方向与后续练习。'] };
@@ -519,7 +567,8 @@ async function renderDiagnostics() {
   const permission = name => names[s.permissions?.[name]] || '待检查';
   const microphone = s.sessionActive ? (s.captureMicrophoneActive ? '正在采集' : '本次未启用') : s.captureSettings?.captureMicrophone ? permission('microphone') : '默认关闭';
   if (state.view !== 'diagnostics') return;
-  $('#other').innerHTML = `<h1>链路诊断</h1><div class="box"><h2 id="diagnostic-live">${escapeText(captureLabel(s))}</h2><p>电平无变化时，确认会议和本应用选中了同一个扬声器或耳机。有声音但未出字时，请播放清晰人声并检查识别方式。</p><dl class="connection-facts"><div><dt>系统音频权限</dt><dd>${permission('screen')}</dd></div><div><dt>麦克风</dt><dd>${microphone}</dd></div><div><dt>语音服务</dt><dd>${s.speech?.localAvailable ? '本机识别已安装' : s.speech?.configured ? '配置已保存' : '待配置'}</dd></div><div><dt>回答模型</dt><dd>${escapeText(s.model?.model || '待配置')}</dd></div></dl>${s.systemAudioBlocker ? `<p class="warning">${escapeText(s.systemAudioBlocker.message)}</p>` : ''}${s.audio?.lastError ? `<p class="warning">${escapeText(s.audio.lastError)}</p>` : ''}<div class="row"><button id="refresh-diagnostics">刷新状态</button><button id="test-model">前往设置测试连接</button></div><details><summary>技术详情</summary><pre class="log">${escapeText(JSON.stringify(s.audio, null, 2))}</pre><h3>模型计时</h3><pre class="log">${s.metrics?.length ? escapeText(s.metrics.map(m => `${m.event}  ${m.column || '-'}  ${m.ms} ms`).join('\n')) : '本次尚无回答请求。'}</pre></details></div>`;
+  $('#other').innerHTML = `<h1>链路诊断</h1><div class="box"><h2 id="diagnostic-live">${escapeText(captureLabel(s))}</h2><p id="diagnostic-flow"></p><p>电平无变化时，确认会议和本应用选中了同一个扬声器或耳机。有声音但未出字时，请播放清晰人声并检查识别方式。</p><dl class="connection-facts"><div><dt>系统音频权限</dt><dd>${permission('screen')}</dd></div><div><dt>麦克风</dt><dd>${microphone}</dd></div><div><dt>语音服务</dt><dd>${s.speech?.localAvailable ? '本机识别已安装' : s.speech?.configured ? '配置已保存' : '待配置'}</dd></div><div><dt>回答模型</dt><dd>${escapeText(s.model?.model || '待配置')}</dd></div></dl>${s.systemAudioBlocker ? `<p class="warning">${escapeText(s.systemAudioBlocker.message)}</p>` : ''}${s.audio?.lastError ? `<p class="warning">${escapeText(s.audio.lastError)}</p>` : ''}<div class="row"><button id="refresh-diagnostics">刷新状态</button><button id="test-model">前往设置测试连接</button></div><details><summary>技术详情</summary><pre id="diagnostic-json" class="log">${escapeText(JSON.stringify(s.audio, null, 2))}</pre><h3>模型计时</h3><pre class="log">${s.metrics?.length ? escapeText(s.metrics.map(m => `${m.event}  ${m.column || '-'}  ${m.ms} ms`).join('\n')) : '本次尚无回答请求。'}</pre></details></div>`;
+  paintStatus(s);
   $('#refresh-diagnostics').onclick = action(renderDiagnostics);
   $('#test-model').onclick = action(() => selectView('connect'));
 }
@@ -530,10 +579,17 @@ async function renderPair() {
   $('#copy-pair').onclick = action(async () => { await navigator.clipboard.writeText($('#pair-url').value); message('已复制一次性链接。'); });
 }
 studio.onEvent(data => {
+  if (data.kind === 'audio-level') {
+    if (state.status?.sessionActive && !state.status.transcription?.paused) {
+      state.status.audio = data.audio;
+      paintStatus(state.status);
+    }
+    return;
+  }
   if (data.kind === 'transcription-state') { if (state.status) { state.status.transcription = data.value; void refresh().catch(error => message(error.message)); } return; }
   if (data.kind === 'speech-recovered') { message('语音连接已恢复'); void refresh().catch(() => {}); return; }
   if (data.kind === 'speech-error') { if (state.status) { state.status.audio = { ...state.status.audio, lastError: data.message }; paintCapture(state.status); } message(data.message); return; }
-  if (data.kind === 'navigate') { void action(async () => { await selectView(data.view); if (data.start) await $('#start').onclick(); })(); return; }
+  if (data.kind === 'navigate') { void action(async () => { await selectView(data.view); if (data.start) { await $('#start').onclick(); state.returnToOverlay = !!$('#source-dialog').open; } })(); return; }
   if (data.kind === 'shortcut') { if (data.action === 'pause') void $('#pause-transcription').onclick(); if (data.action === 'finish') void $('#finish-turn').onclick(); if (data.action === 'capture-repeat') void action(async () => { await capture(true, true); })(); if (data.action === 'quick') void action(() => ask())(); if (data.action === 'retry') void $('#retry-answer').onclick(); if (data.action === 'capture') void $('#capture-ask').onclick(); return; }
   if (data.kind === 'appearance') {
     if (state.status) state.status.appearance = data.value;
@@ -547,8 +603,9 @@ studio.onEvent(data => {
     }
     return;
   }
-  if (data.kind === 'transcript') { state.transcripts.set(data.segment.segmentId, data.segment); if (state.transcripts.size > 500) state.transcripts.delete(state.transcripts.keys().next().value); renderTurns(); if (data.segment.speaker === 'them') state.themPartial = ''; if (state.partialSpeaker === data.segment.speaker) $('#partial').textContent = ''; return; }
+  if (data.kind === 'transcript') { state.transcripts.set(data.segment.segmentId, data.segment); if (state.transcripts.size > 500) state.transcripts.delete(state.transcripts.keys().next().value); renderTurns(data.segment); if (data.segment.speaker === 'them') state.themPartial = ''; if (state.partialSpeaker === data.segment.speaker) $('#partial').textContent = ''; return; }
   if (data.kind === 'reset') { $('#partial').textContent = ''; state.transcripts.clear(); state.themPartial = ''; renderTurns(); return; }
+  if (data.kind === 'started') { $('#columns').scrollTop = 0; $('#quick-time').textContent = $('#deep-time').textContent = ''; state.lastError = ''; }
   if (data.kind === 'started' && !state.request && ['interview','written','resume','review'].includes(data.task) && data.task !== state.task) void selectView(data.task);
   if (data.kind === 'started' && (!state.request || data.id === state.request)) { renderSources(data.sources); $('#dual').checked = !!data.dual; $('#dual').onchange(); }
   if (data.kind === 'started' && !state.request) { state.request = data.id; state.quick = ''; state.deep = ''; $('#quick').textContent = ''; $('#deep').textContent = ''; $('#question-title').textContent = data.question; state.lastQuestion = data.question; paintImageControls(); }
@@ -556,7 +613,7 @@ studio.onEvent(data => {
   if (data.kind === 'token') { state[data.column] += data.text; scheduleAnswerPaint(); }
   if (data.kind === 'first') $('#' + data.column + '-time').textContent = `首字 ${data.ms} ms`;
   if (data.kind === 'error') { state.lastError = data.message; message(data.message); if (data.column && !state[data.column]) $('#' + data.column).textContent = '生成未成功，请检查错误提示后重试。'; }
-  if (data.kind === 'done') { paintAnswers(); state.request = null; paintImageControls(); if (state.extracting && data.ok) { $('#question').value = state.quick; $('#question').focus(); message('题目已识别到输入框，请校对后点击「分析解题」。'); } else if (data.ok) message(`生成完成 · 总耗时 ${data.ms} ms`); else if (data.partial) message('已保留收到的部分内容。' + (state.lastError || '')); state.extracting = false; }
+  if (data.kind === 'done') { if (state.quick || state.deep) paintAnswers(); state.request = null; paintImageControls(); if (state.extracting && data.ok) { $('#question').value = state.quick; $('#question').focus(); message('题目已识别到输入框，请校对后点击「分析解题」。'); } else if (data.ok) message(`生成完成 · 总耗时 ${data.ms} ms`); else if (data.partial) message('已保留收到的部分内容。' + (state.lastError || '')); state.extracting = false; }
 });
 native.onNativeAudioTranscript(data => {
   if (!data.final && data.speaker === 'them') state.themPartial = data.text;
@@ -597,6 +654,8 @@ $('#switch-apply').onclick = action(async () => {
   } catch (error) { $('#switch-note').textContent = error.message; }
   finally { $('#switch-apply').disabled = false; }
 });
+$('#model-link').onclick = action(() => selectView('connect'));
+$('#guide-action').onclick = () => state.status?.model ? $('#question').focus() : $('#model-link').onclick();
 $('#diagnose').onclick = action(() => selectView('diagnostics'));
 $('#session-engine').onchange = () => {
   $('#engine-note').textContent = $('#session-engine').value === 'local' ?
@@ -628,7 +687,19 @@ $('#start').onclick = action(async () => {
   } catch { $('#engine-note').textContent += ' 设备枚举失败，可使用默认播放设备。'; }
 });
 $('#session-mic').onchange = () => paintCapture(state.status);
-$('#source-cancel').onclick = () => $('#source-dialog').close();
+async function restoreOverlay() {
+  if (!state.returnToOverlay) return;
+  state.returnToOverlay = false;
+  await call('floating', { action: 'open' });
+}
+$('#source-dialog').oncancel = event => {
+  if (state.startingCapture) event.preventDefault();
+  else void action(restoreOverlay)();
+};
+$('#source-cancel').onclick = action(async () => {
+  if (state.startingCapture) return;
+  $('#source-dialog').close(); await restoreOverlay();
+});
 $('#source-start').onclick = action(async () => {
   if ($('#source-start').disabled) return;
   if (state.status.platform === 'win32' && $('#session-output').selectedOptions?.[0]?.disabled) { $('#source-check').textContent = '上次设备已断开，请重新选择播放设备。'; return; }
@@ -639,14 +710,15 @@ $('#source-start').onclick = action(async () => {
     if ($('#session-screen').checked) await selectView('written');
     else if (state.view !== 'interview') await selectView('interview');
     await refresh();
-  } catch (error) { $('#source-dialog').close(); throw error; }
+    await restoreOverlay();
+  } catch (error) { state.returnToOverlay = false; $('#source-dialog').close(); throw error; }
   finally { state.startingCapture = false; paintCapture(state.status); }
 });
 $('#settings-back').onclick = action(() => selectView('connect'));
 $('#retry-answer').onclick = action(() => { if (!state.lastQuestion) throw new Error('还没有可重新生成的问题'); return ask(state.lastQuestion); });
 $('#capture-ask').onclick = action(async () => { if (state.request) throw new Error('请先停止当前生成'); if (!state.status?.model) { await selectView('connect'); throw new Error('请先配置支持图片的回答模型'); } const before = state.images.length; await capture(true); if (state.images.length === before) return; await ask($('#question').value.trim() || '请识别并解答截图中的题目，先给结论，再说明思路；代码题请给出代码与复杂度。'); });
 $('#pause-transcription').onclick = action(async () => { await call('transcription-pause', { paused: !state.status?.transcription?.paused }); await refresh(); });
-$('#finish-turn').onclick = action(async () => { await call('transcription-finish'); await refresh(); message('已提交确认的文字，正在识别的内容会继续接收。'); });
+$('#finish-turn').onclick = action(async () => { await call('transcription-finish'); await refresh(); message(state.status.audio?.local ? '本段已提交，继续监听。' : '已提交确认的文字，继续等待云端转写。'); });
 $('#transcription-mode').onchange = action(async () => { const value = $('#transcription-mode').value; await call('transcription-settings', { mode: value === 'manual' ? 'manual' : 'auto', silenceMs: value === 'manual' ? 30000 : Number(value) }); await refresh(); });
 async function importQuestionImage(source) {
   return withImageOperation(async () => {

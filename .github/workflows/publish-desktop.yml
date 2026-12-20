@@ -1,0 +1,98 @@
+name: Stage Desktop Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      apple_id:
+        description: Successful Apple Silicon Build run
+        required: true
+      run_id:
+        description: Successful Windows Desktop Build run
+        required: true
+      source_sha:
+        description: Exact production code commit of that build
+        required: true
+      version:
+        description: Existing binary version
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-desktop
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      APPLE_ID: ${{ inputs.apple_id }}
+      RUN_ID: ${{ inputs.run_id }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Validate existing build and release inputs
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          for key, pattern in [('APPLE_ID', r'[0-9]+'), ('RUN_ID', r'[0-9]+'), ('SOURCE_SHA', r'[0-9a-f]{40}'), ('VERSION', r'[0-9]+\.[0-9]+\.[0-9]+')]:
+              if not re.fullmatch(pattern, os.environ[key]):
+                  raise SystemExit('Invalid ' + key)
+          for key, name, path in [('RUN_ID', 'Windows Desktop Build', 'windows'), ('APPLE_ID', 'Apple Silicon Build', 'macos')]:
+              run = json.loads(subprocess.check_output(['gh', 'api', f"repos/{os.environ['GH_REPO']}/actions/runs/{os.environ[key]}"]))
+              assert run['conclusion'] == 'success' and run['status'] == 'completed'
+              assert run['name'] == name and run['path'] == f'.github/workflows/{path}.yml'
+              assert run['event'] == 'workflow_dispatch' and run['head_branch'] == 'main'
+              assert run['head_sha'] == os.environ['SOURCE_SHA']
+              assert run['repository']['full_name'] == run['head_repository']['full_name'] == os.environ['GH_REPO']
+          # A trusted publisher creates the tag first. GITHUB_TOKEN must not
+          # implicitly create refs pointing across workflow-file revisions.
+          tag_endpoint = f"repos/{os.environ['GH_REPO']}/git/ref/tags/v{os.environ['VERSION']}"
+          ref = json.loads(subprocess.check_output(['gh', 'api', tag_endpoint]))
+          assert ref['object']['type'] == 'commit' and ref['object']['sha'] == os.environ['SOURCE_SHA'], 'Release tag must point to the verified production commit'
+          release = json.loads(subprocess.check_output(['gh', 'release', 'view', f"v{os.environ['VERSION']}", '--json', 'isDraft,tagName']))
+          assert release['isDraft'] is True, 'A trusted publisher must create the draft release first'
+          PY
+      - name: Download the verified Windows artifact on GitHub
+        run: gh run download "$RUN_ID" --name InterviewStudio-Windows-x64 --dir installers
+      - name: Verify both executables against build checksums
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re
+          root = pathlib.Path('installers')
+          expected = {f"InterviewStudio-{kind}-{os.environ['VERSION']}-x64.exe" for kind in ['Setup', 'Portable']}
+          hashes = {}
+          for line in (root / 'SHA256SUMS.txt').read_text(encoding='utf-8-sig').splitlines():
+              match = re.fullmatch(r'([0-9a-fA-F]{64})  (.+)', line)
+              assert match, 'Invalid checksum line'
+              digest, name = match.groups()
+              assert name in expected and name not in hashes, 'Unexpected or duplicate file'
+              hashes[name] = digest.lower()
+          assert set(hashes) == expected, 'Both installer and portable are required'
+          for name, digest in hashes.items():
+              with (root / name).open('rb') as stream:
+                  assert hashlib.file_digest(stream, 'sha256').hexdigest() == digest, name + ': checksum differs'
+              print(name, (root / name).stat().st_size, 'bytes: SHA256 passed')
+          report = json.loads((root / 'windows-verification.json').read_text())
+          assert report['platform'] == 'win32' and report['arch'] == 'x64'
+          assert report['nativeBrowserStartup'] == 'passed' and report['packagedDependencies'] == 'passed'
+          PY
+      - name: Verify the Apple archive and stage both platforms in the draft
+        run: |
+          gh run download "$APPLE_ID" --name InterviewStudio-macOS-arm64 --dir mac
+          apple="InterviewStudio-macOS-Apple-Silicon.zip"
+          (cd mac && grep -Ex '[0-9a-f]{64}  InterviewStudio-macOS-Apple-Silicon\.zip' MAC-SHA256SUMS.txt | sha256sum -c -)
+          mv "mac/$apple" installers/
+          cd installers
+          for kind in Setup Portable; do
+            mv "InterviewStudio-$kind-$VERSION-x64.exe" "InterviewStudio-Windows-$kind.exe"
+          done
+          sha256sum InterviewStudio-Windows-*.exe "$apple" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          test "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" = true
+          gh release upload "v$VERSION" InterviewStudio-Windows-*.exe "$apple" SHA256SUMS.txt --clobber
