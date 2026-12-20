@@ -68,8 +68,13 @@ jobs:
       - name: Adapt pinned Windows loopback backend
         run: python desktop/patch_windows_native.py upstream
       - name: Compile Windows audio addon
-        working-directory: upstream
-        run: pnpm run build:native:raw
+        working-directory: upstream/native-module
+        shell: pwsh
+        run: |
+          # Use the pinned CLI directly. npx can resolve the pnpm shim relative to the wrong folder.
+          node ../node_modules/@napi-rs/cli/dist/cli.js build --platform --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path -LiteralPath index.win32-x64-msvc.node)) { throw 'Missing native audio module' }
       - name: Verify and stage bilingual model and native engine
         run: python desktop/stage_speech.py upstream/studio-asr win-x64
       - name: Apply desktop extension

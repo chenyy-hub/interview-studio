@@ -116,7 +116,7 @@ assets and publishes the draft. No long-lived personal token is stored in Action
 ## macOS local build
 
 Apple Silicon users can download
-[the latest Mac ZIP](https://github.com/chenyy-hub/interview-studio/releases/latest/download/InterviewStudio-macOS-arm64.zip).
+[the latest Mac ZIP](https://github.com/chenyy-hub/interview-studio/releases/latest/download/InterviewStudio-macOS-Apple-Silicon.zip).
 Quit the previous app, unzip and replace InterviewStudio.app. This is an arm64
 build; it is not an Intel Mac package. Both platform downloads share a release.
 
