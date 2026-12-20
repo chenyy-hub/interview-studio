@@ -85,5 +85,115 @@
         "after": "        return this.endingMeeting ??= this.finishMeeting().finally(() => { this.endingMeeting = undefined; });\n    }\n    async finishMeeting() {\n        console.log('[Main] Ending Meeting...');\n        const stoppedAtMs = Date.now();\n        const streams = [this.googleSTT, this.googleSTT_User].filter(stream => typeof stream?.drainFinal === 'function');\n        if (streams.length) {\n            this.systemAudioCapture?.stop();\n            this.microphoneCapture?.stop();\n            await Promise.allSettled(streams.map(stream => stream.drainFinal()));\n        }\n        this.isMeetingActive = false; // Block new data immediately\n        this.interpreting.reset(); // No window survives the meeting; nothing more is spoken\n        console.log(audio_stats_1.audioStats.summary());\n        console.log(send_lag_1.sendLag.summary());\n        this.broadcastMeetingState();\n"
       }
     ]
+  },
+  {
+    "file": "dist-electron/electron/lib/audio-pipeline.js",
+    "changes": [
+      {
+        "before": "const sttProvider = CredentialsManager.getInstance().getSttProvider();",
+        "after": "const sttProvider = state.studioLocalSpeech ? 'local' : CredentialsManager.getInstance().getSttProvider();"
+      },
+      {
+        "before": "if (sttProvider === 'doubao') {",
+        "after": "if (sttProvider === 'local') {\n        const { LocalSpeech } = require('../../../desktop/local-speech.cjs');\n        stt = new LocalSpeech(state.studioLocalSpeech);\n    } else if (sttProvider === 'doubao') {"
+      },
+      {
+        "before": "        if (sttProvider === 'doubao') appState.broadcast('meeting-audio-error', state.lastAudioPipelineError);",
+        "after": "        if (appState.getIsMeetingActive()) appState.broadcast('meeting-audio-error', state.lastAudioPipelineError);"
+      },
+      {
+        "before": "state.lastAudioPipelineError = `[${speaker}] ${err.message || 'STT error'}`;",
+        "after": "state.lastAudioPipelineError = ['doubao','local'].includes(sttProvider) ? err.message : '语音服务异常，请检查网络和语音配置，或改用本机识别。';"
+      },
+      {
+        "before": "console.error(`[Main] STT (${speaker}) Error:`, err);",
+        "after": "console.error('[Main] STT error', sttProvider, speaker);"
+      },
+      {
+        "before": "        state.lastAudioPipelineError = null;\n        appState.broadcast('meeting-audio-recovered', speaker);",
+        "after": "        if (speaker === 'them') state.studioSpeechReady = true;\n        const recovering = !!state.lastAudioPipelineError;\n        state.lastAudioPipelineError = null;\n        if (recovering) appState.broadcast('meeting-audio-recovered', speaker);"
+      },
+      {
+        "before": "        state.lastSystemAudioChunkAt = Date.now();\n        if (state.studioTranscriptionPaused) return;",
+        "after": "        if (capture !== state.systemAudioCapture || !capture.isRecording || state.studioTranscriptionPaused) return;\n        const now = Date.now();\n        state.lastSystemAudioChunkAt = now;\n        const rate = capture.getSampleRate();\n        if (rate && rate !== state.studioRate) {\n            state.studioRate = rate;\n            state.googleSTT?.setSampleRate?.(rate);\n        }\n        let sum = 0;\n        for (let i = 0; i + 1 < chunk.length; i += 2) sum += chunk.readInt16LE(i) ** 2;\n        const rms = Math.sqrt(sum / Math.max(1, chunk.length / 2));\n        if (rms >= 12) {\n            state.studioSignalAt = now;\n            state.studioLevel = Math.min(100, Math.round(100 * Math.log10(1 + rms / 10) / 2.8));\n        }"
+      },
+      {
+        "before": "        state.googleSTT?.notifySpeechEnded?.();",
+        "after": "        if (capture !== state.systemAudioCapture || state.studioTranscriptionPaused) return;\n        state.googleSTT?.notifySpeechEnded?.();"
+      },
+      {
+        "before": "        state.lastAudioPipelineError = err.message || 'System audio capture error';",
+        "after": "        if (capture !== state.systemAudioCapture) return;\n        state.studioCaptureError = '系统音频启动失败，请检查播放设备后重新开始。';\n        appState.broadcast('meeting-audio-error', state.studioCaptureError);"
+      },
+      {
+        "before": "        if (!state.microphoneCapture) {",
+        "after": "        if (state.studioCaptureMicrophone && !state.microphoneCapture) {"
+      },
+      {
+        "before": "        if (!state.googleSTT_User) {",
+        "after": "        if (state.studioCaptureMicrophone && !state.googleSTT_User) {"
+      },
+      {
+        "before": "    try {\n        console.log('[Main] Initializing MicrophoneCapture...');",
+        "after": "    if (!appState.studioCaptureMicrophone) return;\n    try {\n        console.log('[Main] Initializing MicrophoneCapture...');"
+      },
+      {
+        "before": "        lastError: state.lastAudioPipelineError,",
+        "after": "        lastError: state.studioCaptureError || state.lastAudioPipelineError,\n        level: now - state.studioSignalAt < 350 ? state.studioLevel : 0,\n        signalAt: state.studioSignalAt,\n        rate: state.studioRate,\n        ready: state.studioSpeechReady,\n        local: !!state.studioLocalSpeech,\n        startedAt: state.studioStartedAt,"
+      },
+      {
+        "before": "    console.log('[Main] Reconfiguring STT Provider...');",
+        "after": "    const state = appState;\n    if (state.getIsMeetingActive() && state.studioLocalSpeech) return;\n    console.log('[Main] Reconfiguring STT Provider...');"
+      },
+      {
+        "before": "    // Reinitialize the pipeline (will pick up the new provider from CredentialsManager)",
+        "after": "    if (!state.getIsMeetingActive()) return;\n    state.studioRate = state.studioSpeechReady = null;"
+      },
+      {
+        "before": "        appState.microphoneCapture?.start();",
+        "after": "        if (state.studioCaptureMicrophone) appState.microphoneCapture?.start();"
+      },
+      {
+        "before": "    if (state._audioTestStarting)",
+        "after": "    if (state.getIsMeetingActive() && !state.studioCaptureMicrophone) throw new Error('仅系统声音模式不打开麦克风。');\n    if (state._audioTestStarting)"
+      }
+    ]
+  },
+  {
+    "file": "dist-electron/electron/main.js",
+    "changes": [
+      {
+        "before": "        this.isMeetingActive = true;",
+        "after": "        this.stopAudioTest?.();\n        this.studioStartedAt = Date.now();\n        this.studioCaptureError = this.studioSignalAt = this.studioRate = this.studioSpeechReady = null;\n        this.isMeetingActive = true;"
+      },
+      {
+        "before": "        setTimeout(async () => {\n            const sessionMeetingId = this.currentMeetingId;",
+        "after": "        const sessionMeetingId = this.currentMeetingId;\n        setTimeout(async () => {"
+      },
+      {
+        "before": "            if (!this.isMeetingActive) {\n                console.warn('[Main] Meeting was cancelled",
+        "after": "            if (!this.isMeetingActive || this.currentMeetingId !== sessionMeetingId || this.endingMeeting) {\n                console.warn('[Main] Meeting was cancelled"
+      },
+      {
+        "before": "                this.googleSTT?.start();",
+        "after": "                if (this.systemAudioCapture?.isRecording === false) throw new Error('系统音频未能启动，请检查播放设备。');\n                if (!this.studioTranscriptionPaused) this.googleSTT?.start();"
+      },
+      {
+        "before": "                if (this.studioCaptureMicrophone) this.googleSTT_User?.start();",
+        "after": "                if (this.studioCaptureMicrophone && !this.studioTranscriptionPaused) this.googleSTT_User?.start();"
+      },
+      {
+        "before": "                console.log('[Main] Audio pipeline started successfully.');\n                this.lastAudioPipelineError = null;",
+        "after": "                console.log('[Main] Audio pipeline started successfully.');"
+      },
+      {
+        "before": "        if (streams.length) {\n            this.systemAudioCapture?.stop();\n            this.microphoneCapture?.stop();\n            await Promise.allSettled(streams.map(stream => stream.drainFinal()));\n        }",
+        "after": "        this.systemAudioCapture?.stop();\n        this.microphoneCapture?.stop();\n        await Promise.allSettled(streams.map(stream => Promise.resolve().then(() => stream.drainFinal())));\n        // Publish the last confirmed line to both windows before clearing the buffers.\n        for (const speaker of ['them', 'user']) {\n            void (0, transcript_assembler_1.flushBufferedTranscriptTurn)(this, speaker, { all: true }).catch(() => {});\n        }"
+      },
+      {
+        "before": "        this.googleSTT_User?.stop();\n        this.resetBufferedTranscriptTurns();",
+        "after": "        this.googleSTT_User?.stop();\n        this.googleSTT = this.googleSTT_User = null;\n        this.studioLocalSpeech = null;\n        this.resetBufferedTranscriptTurns();"
+      }
+    ]
   }
 ]

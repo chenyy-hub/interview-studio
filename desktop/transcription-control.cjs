@@ -3,7 +3,7 @@
 function preferences(value = {}) {
   const mode = value.mode ?? 'auto';
   const silenceMs = value.silenceMs ?? 30000;
-  if (!['auto', 'manual'].includes(mode) || ![10000, 30000, 60000].includes(silenceMs)) throw new Error('请选择 10、30、60 秒或手动分段');
+  if (!['auto', 'manual'].includes(mode) || ![1500, 10000, 30000, 60000].includes(silenceMs)) throw new Error('请选择 1.5、10、30、60 秒或手动分段');
   return { mode, silenceMs };
 }
 
@@ -42,6 +42,9 @@ function createTranscriptionControl({ appState, assembler, initial, onChange = (
         await finishTurn();
       } else {
         if (!appState.getIsMeetingActive?.() || appState.getCurrentMeetingId() !== meetingId) throw new Error('采音会话已结束');
+        appState.studioSpeechReady = false;
+        appState.studioStartedAt = Date.now();
+        appState.studioSignalAt = appState.lastThemTranscriptAt = null;
         streams.forEach(stream => stream.start());
         appState.studioTranscriptionPaused = false;
       }

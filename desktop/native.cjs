@@ -23,6 +23,7 @@ function install(appState) {
   const { redactConnectionError } = require(path.join(compiled, 'services/connectionSecrets.js'));
   const { reconfigureSttProvider } = require(path.join(compiled, 'lib/audio-pipeline.js'));
   const cm = CredentialsManager.getInstance();
+  const localSpeech = require('./local-speech.cjs').localModel();
   const storePath = path.join(app.getPath('userData'), 'studio-state.json');
   let store = { notes: '', glossary: '', autoAnswer: false, documents: [], answers: [] };
   try { store = { ...store, ...JSON.parse(fs.readFileSync(storePath, 'utf8')) }; } catch (error) { if (error.code !== 'ENOENT') console.warn('[Studio] Preferences could not be loaded'); }
@@ -86,22 +87,23 @@ function install(appState) {
       modelError: 'error' in use ? use.error : null, credentialStorage: cm.studioCredentialSession?.state() || { mode: 'memory' },
       performance: store.performance, privacy: { ...privacy.status(), selfTest: store.privacy.selfTest || null }, floating: floating.status(),
       platform: process.platform, appVersion: app.getVersion?.(), preparation: store.preparation, appearance: store.appearance,
-      speech: { ...speechReadiness(cm), language: cm.credentials?.sttLanguage || 'chinese', doubaoKeySaved: !!cm.credentials?.doubaoApiKey }, captureSettings: store.audio, needsConfiguration: needsConfiguration && !speechReadiness(cm).configured,
+      speech: { localAvailable: !!localSpeech, ...speechReadiness(cm), language: cm.credentials?.sttLanguage || 'chinese', doubaoKeySaved: !!cm.credentials?.doubaoApiKey }, captureSettings: store.audio, needsConfiguration: needsConfiguration && !speechReadiness(cm).configured,
       permissions, systemAudioBlocker: captureBlocker({ ...store.audio, captureMicrophone: false }, permissions),
       captureRegion: regionCapture?.status() || { canRepeat: false },
       transcription: transcription.status(), meetingCompatibility: appState.studioMeetingCompatibility,
-      captureMicrophoneActive: !!appState.getCurrentMeetingId() && appState.studioCaptureMicrophone === true,
-      sessionActive: !!appState.getCurrentMeetingId(), preferences: { notes: store.notes, glossary: store.glossary, autoAnswer: store.autoAnswer },
+      activeOutput: appState.systemAudioCapture?.deviceId || 'default',
+      captureMicrophoneActive: (appState.getIsMeetingActive?.() ?? !!appState.getCurrentMeetingId()) && appState.studioCaptureMicrophone === true,
+      sessionActive: appState.getIsMeetingActive?.() ?? !!appState.getCurrentMeetingId(), preferences: { notes: store.notes, glossary: store.glossary, autoAnswer: store.autoAnswer },
       documents: store.documents.map(({ id, name, text }) => ({ id, name, characters: text.length })),
       metrics: metricRows, pairing: !!room, transcripts: [...transcripts.values()], generation: lastGeneration,
       sttProvider: cm.getSttProvider(), audio: appState.getNativeAudioStatus?.() || null };
   };
   const assembler = require(path.join(compiled, 'lib/transcript-assembler.js'));
   const { createTranscriptionControl } = require('./transcription-control.cjs');
-  const transcription = createTranscriptionControl({ appState, assembler, initial: store.transcription,
+  const transcription = createTranscriptionControl({ appState, assembler, initial: localSpeech && !store.segmentChoice && store.transcription?.mode !== 'manual' && (!store.transcription || store.transcription.silenceMs === 30000) ? { mode: 'auto', silenceMs: 1500 } : store.transcription,
     onChange: value => send({ kind: 'transcription-state', value }) });
   handle('transcription-settings', data => {
-    store.transcription = transcription.configure(data); write();
+    store.transcription = transcription.configure(data); store.segmentChoice = true; write();
     for (const speaker of ['them','user']) if (appState.transcriptTurnBuffers?.[speaker]) assembler.scheduleBufferedTranscriptFlush(appState, speaker, store.transcription.silenceMs);
     return { success: true };
   });
@@ -212,6 +214,35 @@ function install(appState) {
     deviceWorkers.add(worker);
   }).finally(() => { deviceQuery = null; });
   handle('audio-devices', readDevices);
+  handle('switch-output', async data => {
+    const id = data?.outputDeviceId;
+    const session = appState.getCurrentMeetingId();
+    if (process.platform !== 'win32' || !session || !appState.systemAudioCapture) throw new Error('请先开始系统转写。');
+    if (id !== 'default' && !(await readDevices()).outputs.some(d => d.id === id)) throw new Error('设备已断开，请重新选择。');
+    if (session !== appState.getCurrentMeetingId() || appState.endingMeeting || !appState.getIsMeetingActive()) throw new Error('本次转写已结束。');
+    const { SystemAudioCapture } = require(path.join(compiled, 'audio/SystemAudioCapture.js'));
+    const { wireSystemAudio } = require(path.join(compiled, 'lib/audio-pipeline.js'));
+    const previous = appState.systemAudioCapture;
+    const next = new SystemAudioCapture(id);
+    const error = appState.studioCaptureError;
+    appState.systemAudioCapture = next;
+    appState.studioCaptureError = null;
+    wireSystemAudio(appState);
+    try {
+      next.start();
+      if (!next.isRecording) throw new Error('播放设备未启动，请检查连接。');
+    } catch (e) {
+      appState.systemAudioCapture = previous;
+      appState.studioCaptureError = error;
+      next.stop();
+      throw e;
+    }
+    previous.stop();
+    appState.studioStartedAt = Date.now();
+    appState.studioSignalAt = appState.studioRate = appState.lastSystemAudioChunkAt = null;
+    if (!appState.studioTranscriptionPaused && appState.studioLocalSpeech) appState.googleSTT?.notifySpeechEnded?.();
+    return { success: true };
+  });
   // The upstream settings page also asks for devices on mount. Route those
   // requests through the same bounded child so advanced settings stay usable.
   for (const [channel, key] of [['get-input-devices', 'inputs'], ['get-output-devices', 'outputs']]) {
@@ -230,7 +261,12 @@ function install(appState) {
     store.audio = audioPreferences(data); write(); return { success: true };
   });
   handle('start', async options => {
+    if (options?.engine && !['local','cloud'].includes(options.engine)) throw new Error('请选择本机或云端识别。');
     if (options && typeof options.captureMicrophone !== 'boolean') throw new Error('请选择本次采音方式。');
+    if (options?.engine === 'local' && !localSpeech) throw new Error('本机语音模型不可用，请检查安装。');
+    if (options?.outputDeviceId && options.outputDeviceId !== 'default' && process.platform === 'win32') {
+      if (!(await readDevices()).outputs.some(d => d.id === options.outputDeviceId)) throw new Error('播放设备已断开，请重新选择。');
+    }
     await appState.startMeeting({ title: [store.preparation.company, store.preparation.role].filter(Boolean).join(' · ') || '面试练习', audio: options });
     return { success: true };
   });
@@ -331,7 +367,7 @@ function install(appState) {
       for (const filename of data.paths) results.push(await require('./local-ocr.cjs').recognizeImage(filename));
       const text = results.map((r, i) => results.length > 1 ? `【图片 ${i + 1}】\n${r.text}` : r.text).join('\n\n');
       if (text.length > 20000) throw new Error('识别文字超过20,000字符，请拆分题目图片');
-      return { success: true, text, engine: 'Windows OCR' };
+      return { success: true, text, engine: results[0].engine };
     } finally { recognizing = false; }
   });
   handle('image-import', async (data = {}) => {
@@ -420,7 +456,8 @@ function install(appState) {
     const startMeeting = appState.startMeeting.bind(appState);
     appState.startMeeting = async metadata => {
       const speech = speechReadiness(cm);
-      if (!speech.configured) {
+      const local = metadata?.audio?.engine === 'local' && localSpeech;
+      if (!local && !speech.configured) {
         needsConfiguration = true;
         appState.windowHelper.getOverlayWindow?.()?.hide();
         showStudio();
@@ -430,10 +467,12 @@ function install(appState) {
       const captureMicrophone = metadata?.audio?.captureMicrophone ?? store.audio.captureMicrophone;
       const blocker = captureBlocker({ ...store.audio, captureMicrophone }, capturePermissions(systemPreferences));
       if (blocker) throw new Error(blocker.message);
+      if (appState.endingMeeting) await appState.endingMeeting;
       if (appState.getCurrentMeetingId()) throw new Error('采音会话已在进行，请使用暂停或继续转写');
       transcription.reset();
+      appState.studioLocalSpeech = local || null;
       return startMeeting({ ...metadata, audio: { inputDeviceId: store.audio.inputDeviceId,
-        outputDeviceId: process.platform === 'win32' ? store.audio.outputDeviceId : store.audio.backend === 'sck' ? 'sck' : store.audio.outputDeviceId,
+        outputDeviceId: process.platform === 'win32' ? (metadata?.audio?.outputDeviceId || store.audio.outputDeviceId) : store.audio.backend === 'sck' ? 'sck' : store.audio.outputDeviceId,
         captureMicrophone } });
     };
   }
@@ -456,7 +495,7 @@ function install(appState) {
     const original = contents.send.bind(contents);
     contents.send = (channel, ...args) => {
       if (['screenshot-attached','screenshot-taken'].includes(channel) && typeof args[0]?.path === 'string') screenshots.add(args[0].path);
-      if (channel === 'meeting-state-changed' && args[0]?.isActive === false) transcription.reset();
+      if (channel === 'meeting-state-changed' && args[0]?.isActive === false && contents === appState.windowHelper.getLauncherWindow()?.webContents) transcription.reset();
       if (channel === 'native-audio-transcript' && contents === appState.windowHelper.getLauncherWindow()?.webContents) {
         const segment = args[0];
         if (segment?.text && segment.final) {
@@ -465,7 +504,7 @@ function install(appState) {
           const exists = transcripts.has(id); transcripts.set(id, row);
           if (transcripts.size > 500) transcripts.delete(transcripts.keys().next().value);
           send({ kind: 'transcript', segment: { ...row, segmentId: id } });
-          if (!exists && store.autoAnswer && segment.speaker === 'them' && /[?？]|什么|如何|为什么|怎么|请介绍|谈谈/.test(row.text) && Date.now() - lastAutoAt > 12000 && !active.size) {
+          if (!exists && !appState.endingMeeting && store.autoAnswer && segment.speaker === 'them' && /[?？]|什么|如何|为什么|怎么|请介绍|谈谈/.test(row.text) && Date.now() - lastAutoAt > 12000 && !active.size) {
             lastAutoAt = Date.now(); void ask({ id: 'auto-' + Date.now(), task: 'interview', question: row.text, dual: false }).catch(error => send({ kind: 'error', message: error.message }));
           }
         }

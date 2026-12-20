@@ -70,6 +70,8 @@ jobs:
       - name: Compile Windows audio addon
         working-directory: upstream
         run: pnpm run build:native:raw
+      - name: Verify and stage bilingual model and native engine
+        run: python desktop/stage_speech.py upstream/studio-asr win-x64
       - name: Apply desktop extension
         run: python desktop/prepare_windows.py upstream
       - name: Package Windows runtime
@@ -78,6 +80,12 @@ jobs:
         run: pnpm exec electron-builder --win --x64 --dir --publish never
       - name: Verify packaged runtime
         run: node desktop/check_windows_package.cjs upstream/release/win-unpacked
+      - name: Exercise packaged offline recognition
+        shell: pwsh
+        run: |
+          $env:ELECTRON_RUN_AS_NODE='1'
+          & ./upstream/release/win-unpacked/InterviewStudio.exe (Resolve-Path desktop/check-speech.cjs).Path (Resolve-Path upstream/release/win-unpacked/resources).Path | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw 'Offline speech check failed' }
       - name: Build installer and portable executables
         working-directory: upstream
         timeout-minutes: 15

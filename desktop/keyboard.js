@@ -3,6 +3,7 @@
 // Foreground-only controls leave the meeting client's global shortcuts alone.
 document.addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229 || event.repeat || event.altKey) return;
+  if (document.querySelector?.('dialog[open]')) return;
   const modifier = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();
   const click = id => {

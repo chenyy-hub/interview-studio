@@ -62,7 +62,7 @@ function restoreGeneration(generation) {
 async function refresh() {
   state.status=await call('status'); applyAppearance(state.status.appearance); renderFloating(state.status.floating);
   state.transcripts=new Map((state.status.transcripts || []).map(t=>[t.segmentId || `${t.speaker}-${t.timestamp}`,t])); transcript(); restoreGeneration(state.status.generation); paint();
-  $('#listen').textContent=state.status.sessionActive ? '面试进行中' : '开始面试';
+  $('#listen').textContent=state.status.sessionActive ? '结束转写' : '开始转写';
 }
 async function ask(question) {
   if(state.request) throw new Error('正在生成，可以先点停止。');
@@ -94,8 +94,8 @@ bridge.onEvent(data=>{
   if(data.kind==='appearance') { if(state.status) state.status.appearance=data.value;applyAppearance(data.value);return; }
   if(data.kind==='floating-state') {renderFloating(data.value);return;}
   if(data.kind==='shortcut' && shortcuts[data.action]) {void action(shortcuts[data.action])();return;}
-  if(data.kind==='transcript') {state.transcripts.set(data.segment.segmentId,data.segment);transcript();$('#partial-transcript').textContent='';return;}
-  if(data.kind==='reset') {state.transcripts.clear();transcript();return;}
+  if(data.kind==='transcript') {state.transcripts.set(data.segment.segmentId,data.segment);transcript();if(data.segment.speaker!=='user') $('#partial-transcript').textContent='';return;}
+  if(data.kind==='reset') {$('#partial-transcript').textContent='';state.transcripts.clear();transcript();return;}
   if(data.kind==='started') {state.request=data.id;state.quick='';state.deep='';state.first={};state.lastQuestion=data.question;$('#dual-answer').checked=!!data.dual;paint();return;}
   if(data.id && data.id!==state.request) return;
   if(data.kind==='token') {state[data.column]+=data.text;schedulePaint();}
@@ -112,7 +112,7 @@ $('#quick-answer').onclick=action(()=>ask());$('#capture-answer').onclick=action
 $('#stop-answer').onclick=action(()=>call('cancel',{id:state.request}));
 $('#quick-tab').onclick=shortcuts['quick-tab'];$('#deep-tab').onclick=shortcuts['deep-tab'];
 $('#show-transcript').onclick=()=>{$('#transcript-panel').hidden=!$('#transcript-panel').hidden;$('#show-transcript').setAttribute('aria-expanded',String(!$('#transcript-panel').hidden));};
-$('#use-transcript').onclick=()=>{$('#question-input').value=latest();$('#question-input').focus();};
+$('#use-transcript').onclick=()=>{$('#question-input').value=$('#partial-transcript').textContent.trim() || latest();$('#question-input').focus();};
 $('#copy-answer').onclick=action(async()=>{if(!state[state.tab]) throw new Error('还没有回答。');await navigator.clipboard.writeText(state[state.tab]);notice('已复制。');});
 $('#question-form').onsubmit=event=>{event.preventDefault();void action(()=>ask())();};
 $('#question-input').addEventListener('keydown',event=>{if(!event.isComposing && event.keyCode!==229 && event.key==='Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey){event.preventDefault();void action(()=>ask())();}});
@@ -120,7 +120,12 @@ $('#panel-settings').onclick=action(async()=>{if(state.status?.floating?.collaps
 $('#readable-editing').onclick=()=>setEditing(!state.editing);
 $('#close-overlay').onclick=action(()=>call('floating',{action:'hide'}));$('#open-main').onclick=action(()=>call('floating',{action:'main'}));
 $('#open-app-settings').onclick=action(()=>call('floating',{action:'settings'}));
-$('#listen').onclick=action(()=>call('floating',{action:'prepare-session'}));
+$('#listen').onclick=action(async()=>{
+  if(!state.status?.sessionActive) return call('floating',{action:'prepare-session'});
+  $('#listen').disabled=true;
+  try { const result=await native.endMeeting(); if(result?.success===false) throw new Error(result.error); await refresh(); }
+  finally { $('#listen').disabled=false; }
+});
 $('#collapse').onclick=action(()=>call('floating',{action:'collapse',enabled:!state.status?.floating?.collapsed}));
 $('#click-through').onclick=action(async()=>{await call('floating',{action:'passthrough',enabled:!state.status?.floating?.passthrough});$('#settings-panel').hidden=true;});
 function readAppearance() {return {...state.status?.appearance,overlayOpacity:Number($('#background-opacity').value)/100,overlayTextOpacity:Number($('#text-opacity').value)/100,overlayFontSize:Number($('#font-size').value)};}

@@ -1,0 +1,90 @@
+name: Apple Silicon Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apple-arm64:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout pinned upstream
+        uses: actions/checkout@v4
+        with:
+          repository: royisme/pikabaka
+          ref: ae66eb0c795a5653960ad4534a9e115e173af980
+          path: upstream
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: upstream/pnpm-lock.yaml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: upstream/native-module
+          cache-on-failure: true
+      - name: Check host and tests
+        run: |
+          test "$(uname -m)" = arm64
+          python3 desktop/build_macos_test.py
+          node --test desktop/*.test.cjs
+      - name: Compile the pinned desktop runtime
+        working-directory: upstream
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build:web:raw
+          pnpm run build:electron:raw
+          pnpm run build:native:raw
+      - name: Prepare local voice recognition, Vision OCR and desktop
+        run: |
+          python3 desktop/stage_speech.py upstream/studio-asr darwin-arm64
+          swiftc -O desktop/mac-ocr.swift -o upstream/studio-ocr
+          python3 desktop/prepare_apple.py upstream
+      - name: Package, sign locally and verify
+        working-directory: upstream
+        run: |
+          pnpm exec electron-builder --mac --arm64 --dir --publish never
+          app=release/mac-arm64/InterviewStudio.app
+          resources="$app/Contents/Resources"
+          exe="$app/Contents/MacOS/InterviewStudio"
+          chmod +x "$resources/studio-ocr"
+          codesign --force --deep --sign - --entitlements ../assets/entitlements.mac.plist "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          test "$(lipo -archs "$exe")" = arm64
+          "$exe" --studio-launch-check | grep STUDIO_LAUNCH_CHECK_OK
+          "$exe" --studio-runtime-check | grep STUDIO_RUNTIME_CHECK_OK
+          "$exe" --studio-upgrade-check | grep STUDIO_UPGRADE_CHECK_OK
+          ELECTRON_RUN_AS_NODE=1 "$exe" "$PWD/../desktop/check-speech.cjs" "$PWD/$resources"
+          ELECTRON_RUN_AS_NODE=1 "$exe" "$PWD/../desktop/runtime-smoke.cjs" "$PWD/$resources/app.asar" "$PWD/../test-fixtures"
+          mkdir -p ../mac
+          ditto -c -k --sequesterRsrc --keepParent "$app" ../mac/InterviewStudio-macOS-Apple-Silicon.zip
+          cd ../mac
+          unzip -tq InterviewStudio-macOS-Apple-Silicon.zip
+          shasum -a 256 *.zip > MAC-SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InterviewStudio-macOS-arm64
+          compression-level: 0
+          path: mac/*
+          retention-days: 14
+          if-no-files-found: error

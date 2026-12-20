@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PRODUCT = "InterviewStudio"
-VERSION = "0.8.7"
+VERSION = "0.9.0"
 
 def replace_once(text, old, new):
     if text.count(old) != 1:
@@ -18,7 +18,7 @@ def runtime_payload(read):
                    repository={'type': 'git', 'url': 'git+https://github.com/chenyy-hub/interview-studio.git'},
                    bugs={'url': 'https://github.com/chenyy-hub/interview-studio/issues'})
     additions = {'package.json': json.dumps(package, ensure_ascii=False, indent=2).encode()}
-    for filename in ['bootstrap.cjs','credential-session.cjs','local-vault.cjs','service-readiness.cjs','audio-devices.cjs','native.cjs','answer-engine.cjs','context-index.cjs','preparation.cjs','fast-stream.cjs','privacy-controller.cjs','appearance.cjs','floating.cjs','window-smoke.cjs','index.html','renderer.js','studio.css','overlay.html','overlay.js','overlay.css','remote.html','doubao-asr.cjs','transcription-control.cjs','capture-regions.cjs','keyboard.js','local-ocr.cjs','written-images.cjs','windows-ocr.ps1','upgrade-smoke.cjs','ocr-fixture.png']:
+    for filename in ['bootstrap.cjs','credential-session.cjs','local-vault.cjs','service-readiness.cjs','audio-devices.cjs','local-speech.cjs','speech-worker.cjs','native.cjs','answer-engine.cjs','context-index.cjs','preparation.cjs','fast-stream.cjs','privacy-controller.cjs','appearance.cjs','floating.cjs','window-smoke.cjs','index.html','renderer.js','studio.css','overlay.html','overlay.js','overlay.css','remote.html','doubao-asr.cjs','transcription-control.cjs','capture-regions.cjs','keyboard.js','local-ocr.cjs','written-images.cjs','windows-ocr.ps1','upgrade-smoke.cjs','ocr-fixture.png']:
         additions['desktop/' + filename] = (ROOT / 'desktop' / filename).read_bytes()
     original_preload = read('dist-electron/electron/preload.js')
     additions['desktop/preload.cjs'] = (original_preload + '\n' + (ROOT / 'desktop/preload-extra.cjs').read_text()).encode()

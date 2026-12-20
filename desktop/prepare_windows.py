@@ -13,6 +13,9 @@ def prepare(root):
     config = package['build']
     config.update(appId='local.interview.studio', productName=PRODUCT)
     config['files'] = ['desktop', *config['files']]
+    # Optional, staged offline files stay outside ASAR for the native model loader.
+    if (root / 'studio-asr').is_dir():
+        config.setdefault('extraResources', []).append({'from': 'studio-asr', 'to': 'studio-asr'})
     config.pop('publish', None)
     config['directories']['output'] = 'release'
     config['win'].update(target=[{'target': 'nsis', 'arch': ['x64']}, {'target': 'portable', 'arch': ['x64']}], requestedExecutionLevel='asInvoker', artifactName='InterviewStudio-Portable-${version}-${arch}.${ext}')

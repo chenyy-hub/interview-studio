@@ -60,3 +60,32 @@ test('failed OCR releases the operation lock and allows another task without los
   assert.match(f.element('#notice').textContent,/OCR fixture failure/);
   await f.nav[0].onclick();assert.equal(f.element('#question').value,'原面试草稿');
 });
+
+test('history recovery restores the written draft, attachment and send mode', async () => {
+  const f = await fixture();
+  await f.nav[1].onclick();
+  await f.element('#import-question-image').onclick();
+  f.element('#question').value = '尚未提交的笔试题';
+  await f.nav[2].onclick();
+  await f.viewRecord.onclick();
+  assert.equal(f.element('#restore-draft').hidden, false);
+  await f.element('#restore-draft').onclick();
+  assert.equal(f.element('#question').value, '尚未提交的笔试题');
+  assert.equal(f.element('#written-input-mode').value, 'images');
+  assert.match(f.element('#attachments').innerHTML, /移除截图/);
+  assert.equal(f.element('#restore-draft').hidden, true);
+});
+
+test('an OCR replacement can be undone without another model request', async () => {
+  const f = await fixture();
+  await f.nav[1].onclick();
+  await f.element('#import-question-image').onclick();
+  f.element('#question').value = '校对前的题目';
+  const recognizing = f.element('#recognize-question').onclick();
+  await Promise.resolve();
+  f.completeOCR('另一个结果');
+  await recognizing;
+  await f.element('#restore-draft').onclick();
+  assert.equal(f.element('#question').value, '校对前的题目');
+  assert.equal(f.calls.some(c => c.name === 'ask'), false);
+});

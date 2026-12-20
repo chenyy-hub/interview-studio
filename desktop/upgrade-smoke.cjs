@@ -4,7 +4,7 @@ async function run() {
   const path = require('node:path'), fs = require('node:fs'), assert = require('node:assert/strict');
   const imagePath = path.join(app.getPath('userData'), 'ocr-fixture.png');
   fs.copyFileSync(path.join(__dirname, 'ocr-fixture.png'), imagePath);
-  const state = { platform: 'win32', appVersion: '0.8.7', speech: { configured: false },
+  const state = { platform: process.platform, appVersion: '0.9.0', speech: { configured: false },
     permissions: {}, credentialStorage: { mode: 'local' }, transcripts: [], preparation: {},
     transcription: { mode: 'auto', silenceMs: 30000, paused: false }, appearance: {}, preferences: {} };
   const imported = { path: imagePath, preview: nativeImage.createFromPath(imagePath).toDataURL() };
@@ -38,7 +38,7 @@ async function run() {
     }
     throw new Error('UI fixture timed out: ' + expression);
   }
-  await until("document.querySelector('#app-version').textContent.includes('0.8.7')");
+  await until("document.querySelector('#app-version').textContent.includes('0.9.0')");
   assert.equal(await win.webContents.executeJavaScript("document.querySelector('#transcription-mode').value"), '30000');
   state.sessionActive = true;
   await win.webContents.executeJavaScript("window.dispatchEvent(new Event('focus'))");
