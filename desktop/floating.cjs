@@ -6,7 +6,7 @@ function createFloating({ app, appState, globalShortcut, onChange = () => {} }) 
   const registered = new Map(), failed = new Set();
   const definitions = [
     ['toggle','O','开启 / 退出悬浮'], ['passthrough','U','鼠标穿透 / 恢复'],
-    ['quick','A','AI 快答'], ['retry','R','重新生成'], ['capture','V','截图并提问'],
+    ['quick','A','AI 快答'], ['retry','R','重新生成'], ['capture','V','框选并提问'],
     ['pause','F8','暂停 / 继续转写'], ['finish','F7','提交本段'], ['capture-repeat','F11','重用选区截图'],
     ['scroll-up','Up','向上滚动'], ['scroll-down','Down','向下滚动'], ['quick-tab','Left','快答栏'], ['deep-tab','Right','解释栏'],
   ];

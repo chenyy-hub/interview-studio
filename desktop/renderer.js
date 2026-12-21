@@ -53,7 +53,7 @@ function paintStatus(s) {
     s.speech?.localAvailable ? '本机识别可用' : s.speech?.configured ? '云端语音已配置' : '语音待配置';
   const mic = s.sessionActive ? (s.captureMicrophoneActive ? '我的麦克风开启' : '我的麦克风关闭') :
     s.captureSettings?.captureMicrophone ? '下次额外记录麦克风' : '我的麦克风默认关闭';
-  const summary = [captureLabel(s),engine,'系统声音（对方）',mic].join('  ·  ');
+  const summary = [captureLabel(s),engine,...(s.sessionActive || s.captureSettings?.captureMicrophone ? ['系统声音（对方）',mic] : [])].join('  ·  ');
   if (status.textContent !== summary) status.textContent = summary;
   if (status.dataset) status.dataset.active = String(s.sessionActive && !s.transcription?.paused && !s.audio?.lastError);
   if (state.view === 'diagnostics') {
@@ -98,6 +98,7 @@ async function refresh(restore = false) {
   document.body?.classList?.add('platform-' + s.platform);
   const prep = s.preparation || {};
   $('#preparation-summary').textContent = [prep.company, prep.role, prep.language === 'English' ? '英文回答' : '中文回答'].filter(Boolean).join(' · ');
+  window.studioActivity?.sync(s);
   paintCapture(s);
   $('#pause-transcription').hidden = !s.sessionActive;
   $('#finish-turn').hidden = !s.sessionActive || !!s.transcription?.paused;
@@ -182,13 +183,18 @@ async function ask(questionOverride, taskOverride) {
   if (state.request) { message('当前正在生成，可以先停止。'); return; }
   const recent = [...state.transcripts.values()].filter(t => t.speaker !== 'user' && t.text?.trim()).at(-1)?.text || '';
   const question = typeof questionOverride === 'string' ? questionOverride : $('#question').value.trim() || (state.view === 'written' ? state.images.length ? '请识别并分析附图中的练习题，给出答案、推理和检查方法。' : '' : state.view === 'interview' ? state.themPartial || recent : '');
-  if (state.view === 'written' && $('#written-input-mode').value === 'text' && !$('#question').value.trim()) throw new Error('纯文字模式需要题目文字，请先识别或输入题目');
+  const textOnly = state.view === 'written' && $('#written-input-mode').value === 'text';
+  if (state.missingPicture === question && (!state.images.length || textOnly)) throw new Error('缺少这道题的原图。请重新附加图片或输入完整题目。');
+  if (textOnly && state.images.length && !state.ocrPaths?.length && !state.confirmedText) {
+    throw new Error('当前只发文字，图片不会发送。请先本机识别，或选择「图片与文字」。');
+  }
+  if (textOnly && !$('#question').value.trim()) throw new Error('纯文字模式需要题目文字，请先识别或输入题目');
   if (!question) throw new Error(state.view === 'interview' ? '请先输入问题或点选一条转写' : '请先在输入框填写任务内容');
   if (!state.status) await refresh();
   if (!state.status.model) { await selectView('connect'); throw new Error('先在「服务配置」选择回答服务和模型；文字提问不需要先开采音。'); }
   const id = 'studio-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
   state.lastQuestion = question;
-  if (state.view === 'written' && state.images.length && !state.ocrPaths?.length) message('图片将发送给所选模型。若模型不支持图片，请先点击本机识别。');
+  if (state.view === 'written' && state.images.length && !textOnly) message('图片将发送给所选模型。若模型不支持图片，请先点击本机识别。');
   state.request = id; state.quick = ''; state.deep = ''; state.lastError = '';
   renderSources(null);
   $('#quick').textContent = '正在请求模型…'; $('#deep').textContent = $('#dual').checked ? '正在请求模型…' : '';
@@ -198,14 +204,41 @@ async function ask(questionOverride, taskOverride) {
   try { await call('ask', { id, task: taskOverride || (['interview','written','resume','review'].includes(state.view) ? state.view : 'interview'), question, dual: state.extracting ? false : $('#dual').checked, programmingLanguage: state.view === 'written' ? $('#written-language').value : undefined, images: state.view === 'written' && $('#written-input-mode').value === 'text' ? [] : state.images.map(i => i.path) }); }
   catch (error) { state.request = null; paintImageControls(); $('#quick').textContent = ''; $('#deep').textContent = ''; throw error; }
 }
+function updateImageMode() {
+  const status = $('#image-mode');
+  if (!status) return;
+  const text = state.task === 'written' && $('#written-input-mode').value === 'text';
+  status.hidden = !state.images.length;
+  status.textContent = text ? '仅发文字 · 不含下方图片' : '将发送 ' + state.images.length + ' 张图片 · 点击预览';
+  if (status.dataset) status.dataset.mode = text ? 'text' : 'image';
+}
+$('#written-input-mode').onchange = () => { state.historyMode = false; state.confirmedText = $('#written-input-mode').value === 'text'; updateImageMode(); };
+async function syncPictures(data) {
+  const files = await call('last-images', {id:data.id});
+  if (state.pictureId !== data.id || state.task !== data.task || !files.length) return;
+  if (state.images.length || $('#question').value !== data.question || state.imageBusy) return;
+  state.images = files; state.ocrPaths = null;
+  state.missingPicture = null;
+  renderImages();
+}
 function renderImages() {
+  updateImageMode();
   $('#attachments').innerHTML = state.images.map((image, i) => `<figure><img src="${escapeText(image.preview)}" alt="截图附件"><figcaption><button data-remove-image="${i}">移除截图 ${i + 1}</button></figcaption></figure>`).join('');
-  document.querySelectorAll('[data-remove-image]').forEach(b => b.onclick = () => { if (state.imageBusy) return; state.images.splice(+b.dataset.removeImage, 1); state.ocrPaths = null; renderImages(); });
+  document.querySelectorAll('#attachments img').forEach((img, i) => {
+    img.title = '预览原图'; img.tabIndex = 0;
+    img.onclick = action(async () => {
+      const image = await call('image-preview', {path:state.images[i].path});
+      $('#picture-large').src = image.preview; $('#picture-dialog').showModal();
+    });
+    img.onkeydown = e => { if (e.key === 'Enter') img.click(); };
+  });
+  document.querySelectorAll('[data-remove-image]').forEach(b => b.onclick = () => { if (state.imageBusy) return; if (state.lastQuestion && state.images.length === 1 && !state.ocrPaths?.length) state.missingPicture = state.lastQuestion; state.images.splice(+b.dataset.removeImage, 1); state.ocrPaths = null; renderImages(); });
   paintImageControls();
 }
 function paintImageControls() {
   for (const id of ['capture','full-capture','repeat-capture','capture-ask','import-question-image','paste-question-image','recognize-question','retry-answer']) $('#' + id).disabled = !!state.imageBusy;
   document.querySelectorAll('[data-remove-image]').forEach(b => { b.disabled = !!state.imageBusy; });
+  $('#desk-screen').disabled = !!state.imageBusy || !!state.request;
   $('#ask').disabled = !!state.imageBusy || !!state.request;
   $('#cancel').disabled = !state.request && !window.speechSynthesis?.speaking;
   $('#export-transcript').disabled = !state.transcripts.size;
@@ -221,6 +254,7 @@ function paintImageControls() {
   $('#model-link').hidden = !hasModel && !show;
   $('#answer-hint').textContent = !hasModel ? '连接回答模型后，可以用文字、截图或转写内容提问。' :
     state.task === 'interview' ? '直接输入问题，或留空使用对方最新的一段发言。' : '输入任务内容，确认后提交。';
+  $('#desk-screen').hidden = !hasModel || !['written','interview'].includes(state.task);
   $('#guide-action').textContent = hasModel ? '输入问题' : '配置回答模型';
 }
 async function withImageOperation(run) {
@@ -229,11 +263,19 @@ async function withImageOperation(run) {
   try { return await run(); }
   finally { state.imageBusy = false; paintImageControls(); }
 }
+function attachNew(image) {
+  state.images.push(image); state.ocrPaths = null; state.confirmedText = false;
+  if (state.historyMode && state.task === 'written') $('#written-input-mode').value = 'images';
+  state.historyMode = false;
+  renderImages();
+  message(state.task === 'written' && $('#written-input-mode').value === 'text'
+    ? '当前只发文字，请先识别题目或切换到图片与文字。' : '图片已附加，提交时将随问题发送。');
+}
 async function capture(area, repeat = false) {
   return withImageOperation(async () => {
     if (state.images.length >= 4) throw new Error('一次最多附加 4 张截图');
     const result = await call('capture', { area, repeat });
-    if (!result.cancelled) { state.images.push(result); state.ocrPaths = null; renderImages(); message('截图已附加，生成回答时才发送给模型。需要支持图片的模型。'); }
+    if (!result.cancelled) { attachNew(result); }
   });
 }
 async function selectView(view) {
@@ -241,9 +283,9 @@ async function selectView(view) {
   const tasksWithDrafts = ['interview','written','resume','review'];
   if (tasksWithDrafts.includes(view) && state.task !== view) {
     if (state.request) throw new Error('请先停止或等待当前回答完成，再切换任务');
-    taskDrafts.set(state.task, { question: $('#question').value, images: [...state.images], quick: state.quick, deep: state.deep, lastQuestion: state.lastQuestion, sources: state.sources, dual: $('#dual').checked, inputMode: $('#written-input-mode').value, code: $('#written-language').value });
+    taskDrafts.set(state.task, { ocrPaths:state.ocrPaths,missingPicture:state.missingPicture,historyMode:state.historyMode,confirmedText:state.confirmedText,question: $('#question').value, images: [...state.images], quick: state.quick, deep: state.deep, lastQuestion: state.lastQuestion, sources: state.sources, dual: $('#dual').checked, inputMode: $('#written-input-mode').value, code: $('#written-language').value });
     const draft = taskDrafts.get(view) || { question: '', images: [], quick: '', deep: '', lastQuestion: '', dual: false, inputMode: 'images', code: 'auto' };
-    Object.assign(state, { lastError:'', images: [...draft.images], ocrPaths: null, quick: draft.quick, deep: draft.deep, lastQuestion: draft.lastQuestion, task: view });
+    Object.assign(state, { lastError:'', missingPicture:draft.missingPicture, historyMode:draft.historyMode,confirmedText:draft.confirmedText, images: [...draft.images], ocrPaths: draft.ocrPaths, quick: draft.quick, deep: draft.deep, lastQuestion: draft.lastQuestion, task: view });
     $('#question').value = draft.question; $('#dual').checked = draft.dual; $('#dual').onchange();
     $('#written-input-mode').value = draft.inputMode; $('#written-language').value = draft.code;
     paintAnswers(); renderImages(); renderSources(draft.sources); $('#question-title').textContent = draft.lastQuestion || '回答';
@@ -266,7 +308,7 @@ async function selectView(view) {
   $('#ask').textContent = (view === 'written' ? '分析解题' : 'AI 快答') + (state.status?.platform === 'darwin' ? '  ⌘ ↵' : '  Ctrl ↵');
   $('#start').textContent = view === 'written' ? '听题（可选）' : '开始转写';
   if (view === 'written' && !$('#written-language').value) $('#written-language').value = 'auto';
-  const tasks = { interview:['面试助手','播放会议或视频，实时转写对方语音。'], written:['笔试助手','无需开始采音。输入或识别练习题，校对后选择文字或图文分析。'], resume:['简历优化','先导入简历或填写真实经历，再输入目标岗位与修改要求。'], review:['记录与复盘','根据真实问答整理改进方向与后续练习。'] };
+  const tasks = { interview:['面试助手','播放会议或视频，实时转写对方语音。'], written:['笔试助手','直接截图解题，或在本机识别后发送文字。'], resume:['简历优化','先导入简历或填写真实经历，再输入目标岗位与修改要求。'], review:['记录与复盘','根据真实问答整理改进方向与后续练习。'] };
   const isTask = !!tasks[view]; $('#work').hidden = !isTask; $('#other').hidden = isTask;
   if (isTask) { $('#task-title').textContent = tasks[view][0]; $('#task-description').textContent = tasks[view][1]; $('#question').placeholder = view === 'resume' ? '例如：根据已导入的简历，优化 BSP 驱动工程师岗位的项目经历，不添加虚构内容。' : view === 'written' ? '输入练习题，或导入图片后先识别。可核对题干，再点击分析解题。' : '输入问题，或点选左边的转写…'; return; }
   if (view === 'preparation') await renderPreparation();
@@ -469,7 +511,7 @@ async function renderMaterials() {
 function backupDraft() {
   if (!$('#question').value.trim() && !state.images.length) return;
   state.backup ||= {};
-  state.backup[state.task] ||= { question: $('#question').value, images: [...state.images], mode: $('#written-input-mode').value, ocr: state.ocrPaths, lastQuestion: state.lastQuestion, quick: state.quick, deep: state.deep, sources: state.sources, dual: $('#dual').checked };
+  state.backup[state.task] ||= { historyMode:state.historyMode, missingPicture:state.missingPicture, confirmedText:state.confirmedText, question: $('#question').value, images: [...state.images], mode: $('#written-input-mode').value, ocr: state.ocrPaths, lastQuestion: state.lastQuestion, quick: state.quick, deep: state.deep, sources: state.sources, dual: $('#dual').checked };
   $('#restore-draft').hidden = false;
 }
 $('#restore-draft').onclick = action(async () => {
@@ -478,7 +520,7 @@ $('#restore-draft').onclick = action(async () => {
   if (!draft) return;
   $('#question').value = draft.question; $('#written-input-mode').value = draft.mode;
   $('#dual').checked = draft.dual; $('#dual').onchange();
-  Object.assign(state, { images: draft.images, ocrPaths: draft.ocr, lastQuestion: draft.lastQuestion, quick: draft.quick, deep: draft.deep });
+  Object.assign(state, { historyMode:draft.historyMode, missingPicture:draft.missingPicture, confirmedText:draft.confirmedText, images: draft.images, ocrPaths: draft.ocr, lastQuestion: draft.lastQuestion, quick: draft.quick, deep: draft.deep });
   $('#question-title').textContent = draft.lastQuestion || '回答';
   renderSources(draft.sources); paintAnswers(); renderImages(); $('#question').focus();
   delete state.backup[state.task]; $('#restore-draft').hidden = true;
@@ -505,12 +547,14 @@ async function renderRecords() {
     await selectView(['interview','written','resume','review'].includes(a.task) ? a.task : 'interview');
     backupDraft();
     state.images = []; state.ocrPaths = null; renderImages();
+    state.historyMode = true; state.confirmedText = false;
+    state.missingPicture = a.imageCount || /^请识别(?:并解答)?截图中的题目[，。][^\n]*$/.test(a.question) ? a.question : null;
     $('#question').value = a.question; $('#written-input-mode').value = 'text';
     state.quick = a.answers.quick || ''; state.deep = a.answers.deep || ''; paintAnswers(); paintImageControls();
     $('#question-title').textContent = a.question; state.lastQuestion = a.question; paintImageControls();
     $('#quick-time').textContent = ''; $('#deep-time').textContent = '';
     $('#dual').checked = !!a.answers.deep; $('#dual').onchange(); renderSources(a.sources);
-    if (a.task === 'written') message('已恢复历史题目文字。截图题请重新附加原图，并选择图片与文字模式后再分析。');
+    if (a.task === 'written') message('历史记录只保留题目文字。重新附加图片后会切换为图文发送。');
   }));
   document.querySelectorAll('[data-answer-export]').forEach(b => b.onclick = action(() => call('export', { text: answerText(answers[+b.dataset.answerExport]), filename: 'interview-answer.md' })));
   async function meetingText(index) { const m = await native.getMeetingDetails(meetings[index].id); return `# ${m.title}\n\n` + (m.transcript || []).map(t => `${t.speaker}：${t.text}`).join('\n\n'); }
@@ -579,6 +623,7 @@ async function renderPair() {
   $('#copy-pair').onclick = action(async () => { await navigator.clipboard.writeText($('#pair-url').value); message('已复制一次性链接。'); });
 }
 studio.onEvent(data => {
+  window.studioActivity?.event(data);
   if (data.kind === 'audio-level') {
     if (state.status?.sessionActive && !state.status.transcription?.paused) {
       state.status.audio = data.audio;
@@ -605,10 +650,27 @@ studio.onEvent(data => {
   }
   if (data.kind === 'transcript') { state.transcripts.set(data.segment.segmentId, data.segment); if (state.transcripts.size > 500) state.transcripts.delete(state.transcripts.keys().next().value); renderTurns(data.segment); if (data.segment.speaker === 'them') state.themPartial = ''; if (state.partialSpeaker === data.segment.speaker) $('#partial').textContent = ''; return; }
   if (data.kind === 'reset') { $('#partial').textContent = ''; state.transcripts.clear(); state.themPartial = ''; renderTurns(); return; }
-  if (data.kind === 'started') { $('#columns').scrollTop = 0; $('#quick-time').textContent = $('#deep-time').textContent = ''; state.lastError = ''; }
+  if (data.kind === 'started') {
+    $('#columns').scrollTop = 0; $('#quick-time').textContent = $('#deep-time').textContent = ''; state.lastError = ''; }
   if (data.kind === 'started' && !state.request && ['interview','written','resume','review'].includes(data.task) && data.task !== state.task) void selectView(data.task);
+  if (data.kind === 'started' && !state.request && data.task === state.task && (data.imageCount || data.id.startsWith('float-'))) {
+    // A new question from the other window must never reuse the last attachment.
+    backupDraft();
+    state.pictureId = data.id;
+    state.missingPicture = data.imageCount ? data.question : null;
+    state.images = []; state.ocrPaths = null; state.confirmedText = false; state.historyMode = false;
+    $('#question').value = data.question;
+    const recognized = !data.imageCount && data.task === 'written';
+    $('#written-input-mode').value = recognized ? 'text' : 'images';
+    if (recognized) $('#question').value = data.question.split('以下为截图识别的题目内容：\n').at(-1);
+    renderImages();
+    if (data.imageCount) void syncPictures(data).catch(() => {
+      if (state.pictureId === data.id) message('这道题的截图不可用，请重新附加。');
+    });
+  }
   if (data.kind === 'started' && (!state.request || data.id === state.request)) { renderSources(data.sources); $('#dual').checked = !!data.dual; $('#dual').onchange(); }
-  if (data.kind === 'started' && !state.request) { state.request = data.id; state.quick = ''; state.deep = ''; $('#quick').textContent = ''; $('#deep').textContent = ''; $('#question-title').textContent = data.question; state.lastQuestion = data.question; paintImageControls(); }
+  if (data.kind === 'started' && !state.request) { state.request = data.id; state.quick = ''; state.deep = ''; $('#quick').textContent = ''; $('#deep').textContent = ''; $('#question-title').title = data.question;
+    $('#question-title').textContent = data.question.includes('以下为截图识别的题目内容：') ? '截图解题 · 本机识字' : data.imageCount && data.question.startsWith('请识别截图中的题目') ? '截图解题' : data.question; state.lastQuestion = data.question; paintImageControls(); }
   if (data.id && data.id !== state.request) return;
   if (data.kind === 'token') { state[data.column] += data.text; scheduleAnswerPaint(); }
   if (data.kind === 'first') $('#' + data.column + '-time').textContent = `首字 ${data.ms} ms`;
@@ -716,7 +778,15 @@ $('#source-start').onclick = action(async () => {
 });
 $('#settings-back').onclick = action(() => selectView('connect'));
 $('#retry-answer').onclick = action(() => { if (!state.lastQuestion) throw new Error('还没有可重新生成的问题'); return ask(state.lastQuestion); });
-$('#capture-ask').onclick = action(async () => { if (state.request) throw new Error('请先停止当前生成'); if (!state.status?.model) { await selectView('connect'); throw new Error('请先配置支持图片的回答模型'); } const before = state.images.length; await capture(true); if (state.images.length === before) return; await ask($('#question').value.trim() || '请识别并解答截图中的题目，先给结论，再说明思路；代码题请给出代码与复杂度。'); });
+$('#desk-screen').onclick = action(async () => {
+  if (state.request || state.imageBusy) return;
+  if (state.images.length) throw new Error('请先移除已有图片，避免同时发送。');
+  if (state.task === 'written' && $('#written-input-mode').value === 'text' && !state.historyMode) throw new Error('已选仅文字。请先切换到「图片与文字」再发送截图。');
+  const draft = $('#question').value;
+  await capture(false);
+  if (state.images.length && draft === $('#question').value) await ask(draft.trim() || '请识别截图中的题目，先给出答案，再说明关键步骤。看不清的部分请明确指出。','written');
+});
+$('#capture-ask').onclick = action(async () => { if (state.request) throw new Error('请先停止当前生成'); if (state.images.length) throw new Error('已有图片，请先移除，或用「选区截图」继续附图。'); if (state.task === 'written' && $('#written-input-mode').value === 'text' && !state.historyMode) throw new Error('当前仅发文字，请先切换为图片与文字。'); if (!state.status?.model) { await selectView('connect'); throw new Error('请先配置支持图片的回答模型'); } const before = state.images.length; await capture(true); if (state.images.length === before) return; await ask($('#question').value.trim() || '请识别并解答截图中的题目，先给结论，再说明思路；代码题请给出代码与复杂度。'); });
 $('#pause-transcription').onclick = action(async () => { await call('transcription-pause', { paused: !state.status?.transcription?.paused }); await refresh(); });
 $('#finish-turn').onclick = action(async () => { await call('transcription-finish'); await refresh(); message(state.status.audio?.local ? '本段已提交，继续监听。' : '已提交确认的文字，继续等待云端转写。'); });
 $('#transcription-mode').onchange = action(async () => { const value = $('#transcription-mode').value; await call('transcription-settings', { mode: value === 'manual' ? 'manual' : 'auto', silenceMs: value === 'manual' ? 30000 : Number(value) }); await refresh(); });
@@ -724,7 +794,7 @@ async function importQuestionImage(source) {
   return withImageOperation(async () => {
     if (state.images.length >= 4) throw new Error('一次最多附加 4 张图片');
     const image = await call('image-import', { source });
-    if (!image.cancelled) { state.images.push(image); state.ocrPaths = null; renderImages(); message('图片已附加。点击识别题目，或直接分析解题；届时图片会发送给你选择的模型。'); }
+    if (!image.cancelled) { attachNew(image); }
   });
 }
 $('#import-question-image').onclick = action(() => importQuestionImage('file'));
@@ -736,7 +806,7 @@ $('#recognize-question').onclick = action(() => withImageOperation(async () => {
   const result = await call('image-recognize', { paths: state.images.map(i => i.path) });
   if ($('#question').value !== questionBefore) { message('识别已完成，题目已手动修改，未覆盖输入。如需替换，请再次识别。'); return; }
   backupDraft(); $('#question').value = result.text; state.ocrPaths = state.images.map(i => i.path);
-  $('#written-input-mode').value = 'text'; $('#question').focus();
+  $('#written-input-mode').value = 'text'; state.historyMode = false; updateImageMode(); $('#question').focus();
   message('本机识别完成，请校对题目、公式和代码缩进，再点击分析解题。');
 }));
 $('#stop').onclick = action(async () => {
@@ -746,6 +816,8 @@ $('#stop').onclick = action(async () => {
 });
 $('#overlay').onclick = action(async () => { checked(await native.setWindowMode('overlay')); });
 $('#prepare').onclick = action(() => selectView('preparation'));
+$('#picture-close').onclick = () => $('#picture-dialog').close();
+$('#picture-dialog').onclose = () => $('#picture-large').removeAttribute('src');
 $('#document-close').onclick = () => $('#document-dialog').close();
 $('#settings').onclick = action(() => selectView('connect'));
 $('#original').onclick = action(() => call('original'));

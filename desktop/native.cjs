@@ -43,7 +43,7 @@ function install(appState) {
   const privacy = createPrivacy({ app, appState, BrowserWindow, globalShortcut });
   privacy.apply(store.privacy.enabled);
   let needsConfiguration = false;
-  let room = null, lastAutoAt = 0, lastGeneration = null;
+  let room = null, lastAutoAt = 0, lastGeneration = null, lastModel = null;
   const active = new Map(), screenshots = new Set(), transcripts = new Map();
   const deviceWorkers = new Set();
   const metricRows = [];
@@ -70,7 +70,7 @@ function install(appState) {
     fs.renameSync(storePath + '.tmp', storePath);
   };
   const send = data => {
-    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed() && ['/desktop/index.html','/desktop/overlay.html'].some(file => win.webContents.getURL().includes(file))) win.webContents.send('studio:event', data);
+    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed() && ['/desktop/index.html','/desktop/overlay.html'].some(file => win.webContents.getURL().includes(file))) win.webContents.send('studio:event', data.kind === 'started' ? {...data, model:lastModel} : data);
     if (room) room.publish(data);
   };
   // Share one snapshot between the visible desktop windows. Device details stay local.
@@ -106,7 +106,7 @@ function install(appState) {
       captureMicrophoneActive: (appState.getIsMeetingActive?.() ?? !!appState.getCurrentMeetingId()) && appState.studioCaptureMicrophone === true,
       sessionActive: appState.getIsMeetingActive?.() ?? !!appState.getCurrentMeetingId(), preferences: { notes: store.notes, glossary: store.glossary, autoAnswer: store.autoAnswer },
       documents: store.documents.map(({ id, name, text }) => ({ id, name, characters: text.length })),
-      metrics: metricRows, pairing: !!room, transcripts: [...transcripts.values()], generation: lastGeneration,
+      metrics: metricRows, pairing: !!room, transcripts: [...transcripts.values()], generation: lastGeneration && {...lastGeneration, model:lastModel},
       sttProvider: cm.getSttProvider(), audio: appState.getNativeAudioStatus?.() || null };
   };
   const assembler = require(path.join(compiled, 'lib/transcript-assembler.js'));
@@ -308,6 +308,16 @@ function install(appState) {
     store.notes = data.notes; store.glossary = data.glossary; store.autoAnswer = data.autoAnswer; reindex(); write();
     return { success: true };
   });
+  // This session only. Keep paths and thumbnails out of history and paired devices.
+  let lastImages = null;
+  handle('last-images', ({ id }) => {
+    if (!lastImages || lastImages.id !== id) throw new Error('请重新附加这道题的图片。');
+    return lastImages.paths.map(describeImage);
+  });
+  handle('image-preview', ({ path:file }) => {
+    if (!screenshots.has(file) || !fs.existsSync(file)) throw new Error('图片已失效，请重新截图。');
+    return { preview: nativeImage.createFromPath(file).toDataURL() };
+  });
   async function ask(raw) {
     const request = validateRequest(raw);
     if (active.has(request.id)) throw new Error('该请求正在进行');
@@ -316,6 +326,10 @@ function install(appState) {
     if ('error' in use) throw new Error(use.error);
     const paths = Array.isArray(raw.images) ? raw.images : [];
     if (paths.length > 4 || paths.some(p => typeof p !== 'string' || !screenshots.has(p))) throw new Error('请选择本次 App 截取的图片');
+    if (!paths.length && /^请识别(?:并解答)?截图中的题目[，。][^\n]*$/.test(request.question)) {
+      throw new Error('这道题缺少图片，请重新截图或粘贴图片。');
+    }
+    if (paths.some(file => !fs.existsSync(file))) throw new Error('图片已失效，请重新截图。');
     const preparedAt = performance.now();
     const mode = store.performance.mode;
     const recent = ['written','ocr'].includes(request.task) ? '' : appState.getIntelligenceManager().getFormattedContext(mode === 'fast' ? 60 : 180);
@@ -328,15 +342,16 @@ function install(appState) {
     metricRows.push({ requestId: request.id, event: 'context-ready', ms: Math.round(performance.now() - preparedAt), characters: quick.characters, chunks: quick.chunks, timestamp: Date.now() });
     const controller = new AbortController(); active.set(request.id, controller);
     const timeout = setTimeout(() => controller.abort(), 120000);
-    lastGeneration = { id: request.id, question: request.question, task: request.task, dual: request.dual, quick: '', deep: '', first: {}, sources, running: true, error: '' };
-    send({ kind: 'started', id: request.id, question: request.question, task: request.task, dual: request.dual, sources });
+    lastImages = paths.length ? { id:request.id, paths:[...paths] } : null;
+    lastModel = use.model; lastGeneration = { imageCount:paths.length, id: request.id, question: request.question, task: request.task, dual: request.dual, quick: '', deep: '', first: {}, sources, running: true, error: '' };
+    send({ kind: 'started', imageCount:paths.length, id: request.id, question: request.question, task: request.task, dual: request.dual, sources });
     let succeeded = false, partial = false;
     const emit = data => {
       if (lastGeneration?.id === data.id) {
         if (data.kind === 'token') lastGeneration[data.column] += data.text;
         if (data.kind === 'first') lastGeneration.first[data.column] = data.ms;
         if (data.kind === 'error') lastGeneration.error = data.message;
-        if (data.kind === 'done') lastGeneration.running = false;
+        if (data.kind === 'done') Object.assign(lastGeneration, {running:false, ms:data.ms, ok:data.ok, partial:data.partial});
       }
       if (data.kind === 'first' || data.kind === 'column-done' || data.kind === 'done' || data.kind === 'metric') {
         metricRows.push({ requestId: request.id, event: data.kind === 'metric' ? data.event : data.kind, column: data.column, ms: data.ms, timestamp: Date.now() });
@@ -350,7 +365,7 @@ function install(appState) {
       send: data => emit(data.kind === 'error' ? { ...data, message: redactConnectionError(new Error(data.message), use.connection).message } : data),
     }).then(answers => {
       if (!Object.values(answers).some(text => text?.trim())) return;
-      store.answers.unshift({ id: request.id, question: request.question, task: request.task, answers, sources, partial: partial || !succeeded, model: use.model, date: new Date().toISOString() });
+      store.answers.unshift({ imageCount:paths.length, id: request.id, question: request.question, task: request.task, answers, sources, partial: partial || !succeeded, model: use.model, date: new Date().toISOString() });
       store.answers = store.answers.slice(0, 150); write();
     }).catch(() => send({ kind: 'error', id: request.id, message: '保存问答失败，请导出当前回答。' }))
       .finally(() => { clearTimeout(timeout); active.delete(request.id); });
@@ -365,9 +380,19 @@ function install(appState) {
     regionCapture ||= require('./capture-regions.cjs').createRegionCapture({ appState, capture, screen });
     try { imagePath = await regionCapture.run(data); }
     catch (error) { if (error.message === 'Selection cancelled') return { cancelled: true }; throw error; }
+    // Keep full-resolution PNGs on the native side. Only transfer a thumbnail via IPC.
+    const item = describeImage(imagePath);
     screenshots.add(imagePath);
-    return { success: true, path: imagePath, preview: await appState.getImagePreview(imagePath) };
+    return item;
   });
+  function describeImage(imagePath) {
+    const image = nativeImage.createFromPath(imagePath);
+    if (image.isEmpty()) throw new Error('截图为空，请检查录屏权限后重试。');
+    const { width, height } = image.getSize();
+    const scale = Math.min(1, 320 / Math.max(width, height));
+    const preview = image.resize({ width: Math.max(1, Math.round(width * scale)), quality: 'good' }).toDataURL();
+    return { success: true, path: imagePath, preview, width, height };
+  }
   let recognizing = false;
   handle('image-recognize', async (data = {}) => {
     if (recognizing) throw new Error('正在识别图片，请等待当前识别完成');
@@ -529,7 +554,7 @@ function install(appState) {
         }
         if (channel === 'session-reset') {
           for (const controller of active.values()) controller.abort();
-          transcripts.clear(); lastGeneration = null; lastAutoAt = 0; send({ kind: 'reset' });
+          transcripts.clear(); lastGeneration = lastImages = null; lastAutoAt = 0; send({ kind: 'reset' });
         }
         if (channel === 'meeting-state-changed' && args[0]?.isActive === false) {
           for (const controller of active.values()) controller.abort();

@@ -11,6 +11,29 @@ function Await-WinRT($Operation, [Type]$ResultType) {
     $task = $asTask.MakeGenericMethod($ResultType).Invoke($null, @($Operation))
     $task.GetAwaiter().GetResult()
 }
+function Format-StudioOcrLine($line) {
+    # Windows inserts a space between every detected word in CJK text.
+    # Preserve separators between columns and between distinct numbers.
+    if ($line.Text -notmatch '[\u3400-\u9fff]' -or !$line.Words.Count) { return $line.Text }
+    $parts = New-Object System.Text.StringBuilder
+    $previous = $null
+    foreach ($word in $line.Words) {
+        if ($previous) {
+            $a = $previous.BoundingRect
+            $b = $word.BoundingRect
+            $gap = $b.X - $a.X - $a.Width
+            $height = [Math]::Min($a.Height, $b.Height)
+            $digits = $previous.Text -match '^[0-9]+$' -and $word.Text -match '^[0-9]+$'
+            $han = $previous.Text -match '[\u3400-\u9fff]$' -and $word.Text -match '^[\u3400-\u9fff]'
+            if (!(($digits -or $han) -and $gap -ge -0.25 * $height -and $gap -lt 0.4 * $height)) {
+                [void]$parts.Append(' ')
+            }
+        }
+        [void]$parts.Append($word.Text)
+        $previous = $word
+    }
+    return $parts.ToString()
+}
 $file = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:STUDIO_OCR_IMAGE)) ([Windows.Storage.StorageFile])
 $stream = Await-WinRT ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
 try {
@@ -27,6 +50,6 @@ try {
         $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
         if (-not $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($language) }
         $result = Await-WinRT ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-        @{ text = (($result.Lines | ForEach-Object { $_.Text }) -join "`n"); language = $language.LanguageTag } | ConvertTo-Json -Compress
+        @{ text = (($result.Lines | ForEach-Object { Format-StudioOcrLine $_ }) -join "`n"); language = $language.LanguageTag } | ConvertTo-Json -Compress
     } finally { $bitmap.Dispose() }
 } finally { $stream.Dispose() }

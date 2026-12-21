@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PRODUCT = "InterviewStudio"
-VERSION = "0.9.0"
+VERSION = "0.9.3"
 
 def replace_once(text, old, new):
     if text.count(old) != 1:
@@ -18,7 +18,7 @@ def runtime_payload(read):
                    repository={'type': 'git', 'url': 'git+https://github.com/chenyy-hub/interview-studio.git'},
                    bugs={'url': 'https://github.com/chenyy-hub/interview-studio/issues'})
     additions = {'package.json': json.dumps(package, ensure_ascii=False, indent=2).encode()}
-    for filename in ['bootstrap.cjs','credential-session.cjs','local-vault.cjs','service-readiness.cjs','audio-devices.cjs','local-speech.cjs','speech-worker.cjs','native.cjs','answer-engine.cjs','context-index.cjs','preparation.cjs','fast-stream.cjs','privacy-controller.cjs','appearance.cjs','floating.cjs','window-smoke.cjs','index.html','renderer.js','studio.css','overlay.html','overlay.js','overlay.css','remote.html','doubao-asr.cjs','transcription-control.cjs','capture-regions.cjs','keyboard.js','local-ocr.cjs','written-images.cjs','windows-ocr.ps1','upgrade-smoke.cjs','ocr-fixture.png']:
+    for filename in ['bootstrap.cjs','credential-session.cjs','local-vault.cjs','service-readiness.cjs','audio-devices.cjs','local-speech.cjs','speech-worker.cjs','native.cjs','answer-engine.cjs','context-index.cjs','preparation.cjs','fast-stream.cjs','privacy-controller.cjs','appearance.cjs','floating.cjs','window-smoke.cjs','index.html','renderer.js','studio.css','activity.js','activity.css','overlay.html','overlay.js','overlay.css','remote.html','doubao-asr.cjs','transcription-control.cjs','capture-regions.cjs','keyboard.js','local-ocr.cjs','written-images.cjs','windows-ocr.ps1','windows-capture.ps1','upgrade-smoke.cjs','ocr-fixture.png']:
         additions['desktop/' + filename] = (ROOT / 'desktop' / filename).read_bytes()
     original_preload = read('dist-electron/electron/preload.js')
     additions['desktop/preload.cjs'] = (original_preload + '\n' + (ROOT / 'desktop/preload-extra.cjs').read_text()).encode()
@@ -40,6 +40,32 @@ def runtime_payload(read):
     window = replace_once(window, 'minHeight: 362,', 'minHeight: 44,')
     window = replace_once(window, "this.overlayWindow.on('close', (e) => {", "this.overlayWindow.on('close', (e) => {\n                if (this.appState.isQuitting()) return;")
     additions['dist-electron/electron/helpers/WindowHelper.js'] = window.encode()
+    # The pinned Windows branch discarded the display selected before hiding
+    # the overlay. Never substitute a different monitor for an automatic upload.
+    shot_name = 'dist-electron/electron/helpers/ScreenshotHelper.js'
+    shot = replace_once(read(shot_name), 'await this.captureWithDesktopCapturer(screenshotPath);',
+                        'await this.captureWithDesktopCapturer(screenshotPath, undefined, preferredDisplay);')
+    shot = replace_once(shot, '            selectedSource = sources[0];', '''            const { soleCaptureSource } = require(require('node:path').join(electron_1.app.getAppPath(), 'desktop/capture-regions.cjs'));
+            selectedSource = soleCaptureSource(targetDisplay, electron_1.screen.getAllDisplays(), sources);''')
+    shot = replace_once(shot, '        let image = selectedSource.thumbnail;', '''        let image = selectedSource.thumbnail;
+        if (!image || image.isEmpty()) throw new Error('截图为空，请检查系统录屏权限。');''')
+    shot = shot.replace('not found in sources, using first available', 'not found in sources, validating single-display fallback')
+    shot = replace_once(shot, '        if (sources.length === 0) {', "        if (sources.length === 0 && process.platform !== 'win32') {")
+    shot = replace_once(shot, '        // Last resort: use first source', '''        if (process.platform === 'win32' && (!selectedSource || selectedSource.thumbnail.isEmpty())) {
+            const { captureWindows } = require(require('node:path').join(electron_1.app.getAppPath(), 'desktop/capture-regions.cjs'));
+            return captureWindows(electron_1.screen, targetDisplay, area, outputPath);
+        }''')
+    shot = replace_once(shot, '            source = sources[displayIndex] || sources[0];',
+                        "            throw new Error('跨屏选区无法匹配所有显示器，请在一块屏幕内截图。');")
+    additions[shot_name] = shot.encode()
+    session_name = 'dist-electron/electron/lib/screenshot-capture.js'
+    session = replace_once(read(session_name), 'overlayBounds: appState.windowHelper.getLastOverlayBounds(),', '''overlayBounds: appState.windowHelper.getLastOverlayBounds(),
+        launcherBounds: appState.windowHelper.getLauncherWindow()?.getBounds(),''')
+    session = replace_once(session, '    const lastOverlayDisplay = getDisplayById(session.overlayDisplayId);', '''    if (session.windowMode === 'launcher' && session.launcherBounds) {
+        return electron_1.screen.getDisplayMatching(session.launcherBounds);
+    }
+    const lastOverlayDisplay = getDisplayById(session.overlayDisplayId);''')
+    additions[session_name] = session.encode()
     keybinds = read('dist-electron/electron/services/KeybindManager.js')
     keybinds = replace_once(keybinds, 'electron_1.globalShortcut.unregisterAll();', '''this.studioRegisteredAccelerators ||= new Set();
         for (const accelerator of this.studioRegisteredAccelerators) electron_1.globalShortcut.unregister(accelerator);

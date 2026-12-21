@@ -15,8 +15,9 @@ async function fixture() {
   const context={document:{querySelector:element,querySelectorAll:s=>s==='[data-view]'?nav:s==='[data-answer]'?eventButtons:[]},
     electronAPI:{onNativeAudioTranscript(){},onMeetingStateChanged(){},onSessionReset(){},onGlobalShortcut(){},getRecentMeetings:async()=>[]},
     addEventListener(){},requestAnimationFrame:fn=>fn()};
-  context.window=context;context.studio={onEvent(){},invoke:async(name,data)=>{
+  context.window=context;context.studio={onEvent(fn){context.emit=fn;},invoke:async(name,data)=>{
     calls.push({name,data});if(name==='status')return status;
+    if(name==='last-images')return [{path:'/synthetic/screen.png',preview:'data:image/png;base64,screen'}];
     if(name==='records')return [history];
     if(name==='image-import')return {path:'/synthetic/new-question.png',preview:'data:image/png;base64,fixture'};
     if(name==='image-recognize')return new Promise((resolve,reject)=>{finishOCR=resolve;failOCR=reject;});
@@ -24,7 +25,7 @@ async function fixture() {
   }};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'renderer.js'),'utf8'),context);
   await new Promise(resolve=>setImmediate(resolve));
-  return {element,nav,calls,viewRecord,completeOCR:text=>finishOCR({text}),failOCR:error=>failOCR(error)};
+  return {element,nav,calls,viewRecord,emit:context.emit,history,completeOCR:text=>finishOCR({text}),failOCR:error=>failOCR(error)};
 }
 
 test('pending image recognition prevents switching task until its result is applied',async()=>{
@@ -88,4 +89,42 @@ test('an OCR replacement can be undone without another model request', async () 
   await f.element('#restore-draft').onclick();
   assert.equal(f.element('#question').value, '校对前的题目');
   assert.equal(f.calls.some(c => c.name === 'ask'), false);
+});
+
+test('a screenshot history entry requires its image and adding it enables image delivery',async()=>{
+  const f=await fixture();
+  f.history.imageCount=1;
+  await f.nav[2].onclick();await f.viewRecord.onclick();
+  await f.element('#retry-answer').onclick();
+  assert.equal(f.calls.some(c=>c.name==='ask'),false);
+  assert.match(f.element('#notice').textContent,/原图/);
+  await f.element('#import-question-image').onclick();
+  assert.equal(f.element('#written-input-mode').value,'images');
+  await f.element('#ask').onclick();
+  assert.deepEqual([...f.calls.find(c=>c.name==='ask').data.images],['/synthetic/new-question.png']);
+});
+
+test('switching from an overlay image to OCR does not attach the previous picture on retry',async()=>{
+  const f=await fixture();
+  const start=(id,question,imageCount)=>f.emit({kind:'started',task:'written',id,question,imageCount});
+  const done=id=>f.emit({kind:'done',id,ok:true,ms:40});
+  start('float-1','截图中的数字是什么？',1);
+  await new Promise(resolve=>setImmediate(resolve));
+  done('float-1');
+  assert.match(f.element('#attachments').innerHTML,/base64,screen/);
+  start('float-2','仅根据文字回答。\n\n以下为截图识别的题目内容：\n12+30=?',0);
+  done('float-2');
+  assert.equal(f.element('#question').value,'12+30=?');
+  assert.equal(f.element('#attachments').innerHTML,'');
+  assert.equal(f.element('#written-input-mode').value,'text');
+  await f.element('#retry-answer').onclick();
+  assert.equal(f.calls.find(c=>c.name==='ask').data.images.length,0);
+});
+
+test('explicit text-only mode after history never switches to image delivery on attach',async()=>{
+  const f=await fixture();await f.nav[2].onclick();await f.viewRecord.onclick();
+  f.element('#written-input-mode').value='text'; f.element('#written-input-mode').onchange();
+  await f.element('#import-question-image').onclick();await f.element('#ask').onclick();
+  assert.equal(f.element('#written-input-mode').value,'text');
+  assert.equal(f.calls.some(c=>c.name==='ask'),false);
 });

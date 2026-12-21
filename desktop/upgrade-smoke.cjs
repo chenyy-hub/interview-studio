@@ -4,7 +4,7 @@ async function run() {
   const path = require('node:path'), fs = require('node:fs'), assert = require('node:assert/strict');
   const imagePath = path.join(app.getPath('userData'), 'ocr-fixture.png');
   fs.copyFileSync(path.join(__dirname, 'ocr-fixture.png'), imagePath);
-  const state = { platform: process.platform, appVersion: '0.9.0', speech: { configured: false },
+  const state = { platform: process.platform, appVersion: '0.9.3', speech: { configured: false },
     permissions: {}, credentialStorage: { mode: 'local' }, transcripts: [], preparation: {},
     transcription: { mode: 'auto', silenceMs: 30000, paused: false }, appearance: {}, preferences: {} };
   const imported = { path: imagePath, preview: nativeImage.createFromPath(imagePath).toDataURL() };
@@ -38,7 +38,7 @@ async function run() {
     }
     throw new Error('UI fixture timed out: ' + expression);
   }
-  await until("document.querySelector('#app-version').textContent.includes('0.9.0')");
+  await until("document.querySelector('#app-version').textContent.includes('0.9.3')");
   assert.equal(await win.webContents.executeJavaScript("document.querySelector('#transcription-mode').value"), '30000');
   state.sessionActive = true;
   await win.webContents.executeJavaScript("window.dispatchEvent(new Event('focus'))");
@@ -54,6 +54,10 @@ async function run() {
   await until("!document.querySelector('#finish-turn').disabled");
   win.webContents.send('studio:event', { kind:'audio-level', audio:{ level:42, signalAt:Date.now(), rate:48000 } });
   await until("document.querySelector('#level').value === 42");
+  await until("document.querySelector('#scope-volume').textContent.includes('42%') && document.querySelector('#activity .pulse-line').getAttribute('d').startsWith('M')");
+  await win.webContents.executeJavaScript("document.querySelector('#activity').click()");
+  await until("document.querySelector('#activity-detail').open && document.querySelector('#detail-mic').textContent.includes('未采集')");
+  await win.webContents.executeJavaScript("document.querySelector('#activity-close').click()");
   for (const text of ['interim', 'corrected']) {
     win.webContents.send('studio:event', {kind:'transcript', segment:{ segmentId:'one', speaker:'them', text }});
   }

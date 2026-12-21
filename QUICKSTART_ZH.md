@@ -1,4 +1,19 @@
-# 面试工作室 v0.8：第一次使用
+# 面试工作室 v0.9.3 使用指南
+
+[下载 Windows 或 Apple Silicon 版](https://github.com/chenyy-hub/interview-studio/releases/latest)
+
+## 录音、截图和提问
+
+1. 在设置中连接回答模型。只做本机语音转写时，无需连接回答模型。
+2. 取得同意后点「开始转写」，选择会议实际使用的播放设备。默认只采集系统声音。暂停转写时，采音仍在继续。要停止采音，请点「结束转写」。
+3. 主窗口顶部可以查看最近 12 秒的播放电平。点「详情」查看麦克风、转写方式和最近一次提问。悬浮窗中点顶部采音状态也能打开详情。
+4. 悬浮窗的「全屏提问」会立即把悬浮窗所在的整块屏幕发给模型。想先检查内容，请从旁边的菜单选「全屏截图」或「框选截图」，点缩略图检查原图后再发。
+5. 若只想发送文字，请在截图前勾选「本机识别，只发文字」。已发图后选择「识字重试」会另发一次文字请求，无法撤回原图。公式和图表可能识别不全。
+6. 历史记录无法还原原图。重试截图题时请重新附图并核对发送方式。提问进度显示本机发起请求、首字和完成时间，无法证明模型已看懂图片。
+
+Mac 版适用于 Apple Silicon，解压后将应用拖入「应用程序」。按系统提示允许屏幕与系统音频录制。Mac 使用临时签名，未经 Apple 公证。Windows 版未签名。请核对发布页中的 SHA256SUMS.txt。
+
+窗口保护无法保证远端画面不可见。使用前请确认相关人员授权和平台规则。以下旧版说明仅供参考。
 
 
 ## v0.8.6 的操作顺序
@@ -66,20 +81,8 @@ API 配置保存在本机用户目录的加密文件中，密钥也在同一目�
 macOS 原生置顶和全桌面显示已经接入；Windows 跨虚拟桌面、不同全屏程序与会议共享效果需实测。
 更多语音服务比较见 [STT_GUIDE.md](STT_GUIDE.md)。
 
-## Windows 下载
+## 下载与退出
 
-登录有权限的 GitHub 账号，直接下载安装版：
-https://github.com/chenyy-hub/interview-studio/releases/latest/download/InterviewStudio-Windows-Setup.exe
+[Windows 安装版](https://github.com/chenyy-hub/interview-studio/releases/latest/download/InterviewStudio-Windows-Setup.exe) · [Windows 便携版](https://github.com/chenyy-hub/interview-studio/releases/latest/download/InterviewStudio-Windows-Portable.exe) · [Mac M 系列](https://github.com/chenyy-hub/interview-studio/releases/latest/download/InterviewStudio-macOS-Apple-Silicon.zip) · [校验文件](https://github.com/chenyy-hub/interview-studio/releases/latest/download/SHA256SUMS.txt)
 
-运行下载的 `.exe` 即可安装。通常只需安装版；便携版是另一种使用方式，无需两份都下载。
-发布页：https://github.com/chenyy-hub/interview-studio/releases/tag/v0.8.0
-
-这些文件与已通过的 v0.8 构建 SHA256 一致，单独上传到 Releases 后持续保留，
-无需下载包含两份程序的 Actions 压缩包。构建和验证记录：
-https://github.com/chenyy-hub/interview-studio/actions/runs/43575457925
-
-卸载安装版默认保留本机资料与 API 配置。两种版本均为开发构建，尚未完成
-Windows 代码签名与真实设备/会议验证。
-
-Windows 主窗口的关闭按钮按原策略收起到托盘；结束采音请点「结束面试」，
-彻底退出请右键托盘选「退出」。悬浮窗的 × 只隐藏浮层，用 O 快捷键可恢复。
+Windows 用户任选安装版或便携版即可。关闭主窗口会收起到托盘。请先点「结束转写」停止采音，再右键托盘选择「退出」。

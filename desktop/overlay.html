@@ -1,6 +1,6 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>面试助手 · 悬浮窗</title><link rel="stylesheet" href="overlay.css"></head><body>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>面试助手 · 悬浮窗</title><link rel="stylesheet" href="overlay.css"><link rel="stylesheet" href="activity.css"></head><body>
 <div id="floating-window"><header>
-  <div class="drag-label"><span class="grip"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-15v10M21 9v6"/></svg></span><strong>面试助手</strong><span id="session-status">未采音</span></div>
+  <div class="drag-label"><span class="grip"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-15v10M21 9v6"/></svg></span><strong>面试助手</strong><button id="activity" aria-haspopup="dialog" title="查看本机活动"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg><span id="session-status">未采音</span><span id="scope-mic"></span></button></div>
   <div class="window-actions">
     <button id="readable-editing" aria-pressed="false" title="暂时恢复完全清晰">清晰编辑</button>
     <button id="open-main" title="返回主窗口" aria-label="返回主窗口"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v13H3zM8 21h8M12 17v4"/></svg></button>
@@ -14,17 +14,36 @@
     <div><button id="quick-tab" class="selected">快答</button><button id="deep-tab">详解</button><small id="answer-timing"></small></div>
     <div><button id="show-transcript" aria-expanded="false">转写</button><button id="copy-answer">复制</button><button id="focus-mode" aria-pressed="false" title="隐藏操作区，按 Esc 恢复">专注</button></div>
   </div>
-  <button id="live-strip" hidden title="查看完整转写"></button>
+  <button id="activity-route" hidden aria-haspopup="dialog"><span class="route" aria-label="最近一次提问进度"><span><i></i><b>输入</b><small>待提问</small></span><span><i></i><b>模型</b><small>待请求</small></span><span><i></i><b>首字</b><small>待响应</small></span><span><i></i><b>完成</b><small>总耗时</small></span></span></button><button id="live-strip" hidden title="查看完整转写"></button>
   <section id="transcript-panel" hidden>
     <div id="last-transcript"></div><div id="partial-transcript"></div>
     <button id="finish-turn">本段说完</button><button id="use-transcript">填入问题</button>
   </section>
-  <main id="answer-scroll"><p id="question-label"></p><pre id="answer-text"></pre></main>
-  <div id="attached-images"></div><div id="floating-notice" role="status"></div>
+    <div class="question-row"><button id="sent-image" title="查看本次原图" hidden></button><div class="question-summary"><p id="question-label"></p><div id="image-receipt"></div></div>
+    <button id="ocr-retry" title="使用本机文字识别，只发文字重新提问" hidden>识字重试</button></div>
+  <main id="answer-scroll">
+    <div id="welcome" hidden><div class="sound-art" aria-hidden="true"><svg class="scope" aria-hidden="true" viewBox="0 0 286 48" preserveAspectRatio="none"></svg></div><strong>截屏，直接提问</strong><p id="welcome-detail"></p><button id="welcome-model">配置回答模型</button></div>
+<pre id="answer-text"></pre></main>
+  <div id="attached-images"></div>
+  <section id="zoom-panel" hidden>
+    <div class="zoom-head"><strong id="zoom-label">截图预览</strong><button id="zoom-toggle">原始尺寸</button><button id="zoom-close">关闭</button></div>
+    <div class="zoom-scroll"><img id="zoom-image" alt="本次截图"></div>
+  </section>
+  <div id="capture-menu" hidden>
+    <b>截图与发送</b>
+    <button id="attach-full">全屏截图<span>先预览</span></button>
+    <button id="area-answer">框选提问<span>立即发送</span></button>
+    <button id="attach-area">框选截图<span>先预览</span></button>
+    <button id="repeat-capture">重用上次选区<span>仅附加</span></button>
+    <button id="paste-image">粘贴图片<span>仅附加</span></button>
+    <label><input type="checkbox" id="ocr-only"> 本机识别，只发文字</label>
+    <small>纯文字模型可开启。图形、公式和排版可能丢失。</small>
+  </div><div id="floating-notice" role="status"></div>
   <footer>
     <div class="quick-actions">
-      <button id="quick-answer" class="accent" title="发送输入框内容或最新转写">AI 快答</button>
-      <button id="capture-answer" title="截图并发送给模型"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M8 9h8v6H8z"/></svg>截图提问</button>
+      <button id="quick-answer" class="accent" title="发送输入框内容或最新转写"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4Q10 12 2 12Q10 12 10 20Q10 12 18 12Q10 12 10 4ZM19 2v6m-3-3h6"/></svg>AI 快答</button>
+      <button id="capture-answer" title="隐藏助手，截取悬浮窗所在的整块屏幕并立即发给回答模型"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M8 9h8v6H8z"/></svg><span id="capture-label">全屏提问</span></button>
+      <button id="capture-options" aria-label="更多截图方式" title="更多截图方式" aria-expanded="false" aria-controls="capture-menu">⌄</button>
       <button id="retry-answer" title="重新生成上次回答">重试</button>
       <button id="stop-answer">停止</button><span class="space"></span>
       <button id="pause-transcription">暂停</button><button id="listen">开始转写</button>
@@ -32,5 +51,16 @@
     <form id="question-form"><textarea id="question-input" rows="1" aria-label="向 AI 提问" placeholder="输入问题，Enter 发送"></textarea><button id="send-question" aria-label="发送问题"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button></form>
   </footer>
 </div>
-<aside id="settings-panel" hidden><div class="panel-heading"><strong>悬浮窗设置</strong><button id="close-settings" aria-label="关闭悬浮窗设置">×</button></div><div class="presets"><button id="ghost-preset">纯透明淡字</button><button id="clear-preset">清晰阅读</button></div><label>背景不透明度 <output id="background-value">88%</output><input id="background-opacity" type="range" min="0" max="100" value="88" aria-label="背景不透明度"></label><label>整体不透明度 <output id="text-value">100%</output><input id="text-opacity" type="range" min="15" max="100" value="100" aria-label="整体不透明度"></label><label>字号 <output id="font-value">15</output><input id="font-size" type="range" min="12" max="24" value="15" aria-label="悬浮窗字号"></label><div class="options"><label><input id="dual-answer" type="checkbox"> 同时生成详细解释（两次模型请求）</label><button id="click-through">开启鼠标穿透</button><button id="repeat-capture">重用选区截图</button><button id="open-app-settings">API 与语音设置</button></div><p>置顶跟随已开启。拖动顶部、拉动窗口边缘调整大小。背景 0% 时去掉底色、边框和阴影，文字和操作栏保持相同的不透明度。鼠标经过或输入不会自动变亮；需要看清时点「清晰编辑」，结束后恢复。</p><details><summary>快捷键与恢复方式</summary><p>前台按 Ctrl/⌘ + Shift + P 暂停或继续，Ctrl/⌘ + Shift + Enter 提交本段，PageUp / Down 滚动回答。</p><div id="shortcut-list"></div><p>穿透时按 Ctrl/⌘+Shift+U，或右键托盘选择「恢复鼠标点击」。退出悬浮或重启会关闭穿透。</p></details></aside>
-<div id="passthrough-badge" hidden>鼠标穿透中 · Ctrl/⌘+Shift+U 恢复</div></div><script src="overlay.js"></script><script src="keyboard.js"></script></body></html>
+<aside id="settings-panel" hidden><div class="panel-heading"><strong>悬浮窗设置</strong><button id="close-settings" aria-label="关闭悬浮窗设置">×</button></div><div class="presets"><button id="ghost-preset">纯透明淡字</button><button id="clear-preset">清晰阅读</button></div><label>背景不透明度 <output id="background-value">88%</output><input id="background-opacity" type="range" min="0" max="100" value="88" aria-label="背景不透明度"></label><label>整体不透明度 <output id="text-value">100%</output><input id="text-opacity" type="range" min="15" max="100" value="100" aria-label="整体不透明度"></label><label>字号 <output id="font-value">15</output><input id="font-size" type="range" min="12" max="24" value="15" aria-label="悬浮窗字号"></label><div class="options"><label><input id="dual-answer" type="checkbox"> 同时生成详细解释（两次模型请求）</label><button id="click-through">开启鼠标穿透</button><button id="open-app-settings">API 与语音设置</button></div><details open><summary>各项功能怎么用</summary>
+<p><b>全屏提问</b>　隐藏助手，截取悬浮窗所在屏幕并立即发给模型。有输入时按输入提问，留空时自动解题。屏幕上的通知等内容也可能被发送。</p>
+<p><b>预览与重试</b>　点击缩略图可以放大原图。模型看不清时，点击「识字重试」只发送本机识别出的文字。</p><p><b>仅附加</b>　先放入输入框，确认后再点快答。重用选区会重新截取上次框选的位置。选择「只发文字」后，每次图片提问先在本机识字，模型只能收到识别文字和问题。</p>
+<p><b>专注</b>　收起输入区，按 Esc 返回。<b>清晰编辑</b> 临时恢复整体不透明度，不改变已保存设置。</p>
+<p><b>背景不透明度</b>　只调底色。<b>整体不透明度</b> 同时调文字、按钮和底色。</p>
+<p><b>详解</b>　开启后会额外请求一次模型，可能增加费用。<b>鼠标穿透</b> 让点击落到下方窗口，可通过托盘恢复。</p>
+</details><details><summary>快捷键与恢复方式</summary><p>前台按 Ctrl/⌘ + Shift + P 暂停或继续，Ctrl/⌘ + Shift + Enter 提交本段，PageUp / Down 滚动回答。</p><div id="shortcut-list"></div><p>穿透时按 Ctrl/⌘+Shift+U，或右键托盘选择「恢复鼠标点击」。退出悬浮或重启会关闭穿透。</p></details></aside>
+<div id="passthrough-badge" hidden>鼠标穿透中 · Ctrl/⌘+Shift+U 恢复</div></div><dialog id="activity-detail" aria-labelledby="activity-title">
+  <div class="activity-top"><strong id="activity-title">本机活动</strong><button id="activity-close" aria-label="关闭活动详情">关闭</button></div>
+  <div class="detail-sound"><b id="detail-volume"></b><svg class="scope" aria-hidden="true" viewBox="0 0 286 48" preserveAspectRatio="none"></svg><small>最近 12 秒的系统播放电平，未采音时不显示曲线</small></div>
+  <dl><dt>麦克风</dt><dd id="detail-mic"></dd><dt>转写</dt><dd id="detail-asr"></dd><dt>最近提问</dt><dd id="detail-input"></dd><dt>回答模型</dt><dd id="detail-model"></dd><dt>模型用时</dt><dd id="detail-time"></dd></dl>
+  <p id="detail-sharing"></p><p>全屏提问会把所在屏幕的内容发给所选模型。请先确认使用授权和共享范围。</p>
+</dialog><script src="activity.js"></script><script src="overlay.js"></script><script src="keyboard.js"></script></body></html>

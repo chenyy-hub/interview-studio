@@ -17,6 +17,10 @@ test('desktop bridge validates senders, persists real documents and uses Pika sc
   const window = { isDestroyed: () => false, show() {}, focus() {}, loadURL: async () => {}, webContents: { getURL: () => pathToFileURL(path.join(directory, 'desktop/index.html')).href, send: (...args) => sent.push(args) } };
   const electron = { app: { getAppPath: () => directory, getPath: () => directory, on: () => {} }, BrowserWindow: { getAllWindows: () => [window] },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) }, dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [source] }) },
+    nativeImage: { createFromPath: () => ({
+      isEmpty: () => false, getSize: () => ({ width:1920, height:1080 }),
+      resize: ({width}) => { assert.equal(width,320); return { toDataURL: () => 'data:image/png;base64,preview' }; }
+    }) },
     screen: { getAllDisplays: () => [{ id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 }] },
     systemPreferences: { getMediaAccessStatus: () => 'not-determined' }, Menu: { buildFromTemplate: list => list, setApplicationMenu: () => {} } };
   let modelReady = false;
@@ -83,6 +87,8 @@ test('desktop bridge validates senders, persists real documents and uses Pika sc
   assert.equal(denied.success, false);
   assert.deepEqual(await handlers.get('get-input-devices')({ senderFrame: { url: 'https://untrusted.example' }, sender }), []);
   const capture = await invoke('capture', { area: true });
+  assert.equal(capture.width,1920); assert.equal(capture.height,1080);
+  assert.equal(capture.preview,'data:image/png;base64,preview');
   assert.equal(capture.path, '/synthetic/area.png');assert.equal(captured, 1);
   await invoke('preferences', { notes: 'Invented profile', glossary: '', autoAnswer: false });
   assert.equal(JSON.parse(fs.readFileSync(path.join(directory, 'studio-state.json'))).notes, 'Invented profile');
@@ -99,6 +105,20 @@ test('desktop bridge validates senders, persists real documents and uses Pika sc
   assert.ok(contexts.at(-1).includes('Invented local document'));
   assert.ok(contexts.at(-1).includes('Existing overlay context'));
   modelReady = true;
+  for (const question of ['请识别截图中的题目，直接给出答案与必要解释。','请识别截图中的题目，先给出答案，再说明关键步骤。看不清的部分请明确指出。']) {
+    const result = await invoke('ask', { id:'absent-image',task:'written',question,images:[] });
+    assert.equal(result.success,false);
+    assert.match(result.error,/缺少图片/);
+  }
+  assert.equal((await invoke('image-preview',{path:'unauthorized.png'})).success,false);
+  assert.equal((await invoke('last-images',{id:'absent-image'})).success,false);
+  for (const question of ['请识别截图中的题目，直接给出答案与必要解释。','请识别截图中的题目，先给出答案，再说明关键步骤。看不清的部分请明确指出。']) {
+    const result = await invoke('ask', { id:'absent-image',task:'written',question,images:[] });
+    assert.equal(result.success,false);
+    assert.match(result.error,/缺少图片/);
+  }
+  assert.equal((await invoke('image-preview',{path:'unauthorized.png'})).success,false);
+  assert.equal((await invoke('last-images',{id:'absent-image'})).success,false);
   assert.equal((await invoke('ask', { id: 'native-success', task: 'interview', question: 'Synthetic question' })).success, true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal((contexts.at(-1).match(/\[STUDIO_CONTEXT\]/g) || []).length, 1);
